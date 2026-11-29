@@ -108,10 +108,12 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await expect(print.getByRole('heading', { name: /Vorlage/ })).toBeVisible();
   await shot(print, 'cockpit-07-druckvorlage');
   await print.close();
+  await expect(row.getByRole('button', { name: 'Unterschrieben' })).toBeVisible();
+  await row.getByRole('button', { name: 'Unterschrieben' }).click();
   await row.getByLabel('Formular-Nummer').fill('ZH 0481 2299');
   await row.getByRole('button', { name: 'Versendet' }).click();
-  await expect(row.getByRole('button', { name: /bereit/ })).toBeVisible();
-  await row.getByRole('button', { name: /bereit/ }).click();
+  await expect(row.getByRole('button', { name: /eingetroffen/ })).toBeVisible();
+  await row.getByRole('button', { name: /eingetroffen/ }).click();
   await expect(row).toContainText('Liegt bereit');
   await mpa.getByRole('button', { name: /^Verwaltung/ }).click();
   await expect(mpa.getByRole('heading', { name: 'Verwaltung' })).toBeVisible();

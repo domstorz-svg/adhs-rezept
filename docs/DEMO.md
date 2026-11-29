@@ -80,9 +80,12 @@ Abmelden, dann als MPA anmelden: **S. Brunner** (Standort A), **T. Rossi** (B), 
 
    <img src="screenshots/cockpit-07-druckvorlage.png" width="640" alt="Druckvorlage">
 
-3. Die **Formular-Nummer** des unterschriebenen Rezepts eintragen. **Versendet** wird erst aktiv, wenn eine Nummer drinsteht. In der App steht jetzt «Unterwegs».
-4. **Apotheke meldet: bereit** simuliert die Rückmeldung der Apotheke. Im echten Betrieb macht das die Apotheke selbst.
-5. Unter **Verwaltung** legt die MPA Patientinnen an und gibt Aktivierungscodes aus. Ist schon ein Gerät angemeldet, bekommt die Person dazu eine Nachricht in der App.
+3. Nach der Unterschrift der Ärztin **Unterschrieben** klicken. Jede Zeile zeigt immer nur den nächsten Schritt: Drucken → Unterschrieben → Versendet.
+4. Die **Formular-Nummer** des unterschriebenen Rezepts eintragen. **Versendet** wird erst aktiv, wenn eine Nummer drinsteht. In der App steht jetzt «Unterwegs».
+5. **Apotheke meldet: eingetroffen** simuliert die Rückmeldung der Apotheke. Im echten Betrieb macht das die Apotheke selbst.
+
+Hinter jedem Schritt steht die Zustandsmaschine des Bestellkerns (`api/src/orderState.ts`): vorbereitet → gesendet → (Kontrolle) → freigegeben → gedruckt → unterschrieben → versendet → eingetroffen → abgegeben, dazu abgelehnt, zurückgezogen und verfallen. Ein Schritt in falscher Reihenfolge ist nicht möglich, auch nicht direkt in der Datenbank. Jeder Übergang steht mit Person, Zeit und Grund im Protokoll.
+6. Unter **Verwaltung** legt die MPA Patientinnen an und gibt Aktivierungscodes aus. Ist schon ein Gerät angemeldet, bekommt die Person dazu eine Nachricht in der App.
 
    <img src="screenshots/cockpit-08-verwaltung.png" width="640" alt="Verwaltung der MPA">
 

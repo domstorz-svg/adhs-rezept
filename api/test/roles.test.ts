@@ -58,6 +58,8 @@ const MATRIX: Record<string, R[]> = {
   'GET /api/staff/orders/:id/print': ['ARZT', 'MPA'],
   'POST /api/staff/orders/:id/ship': ['MPA'],
   'POST /api/staff/orders/:id/ready': ['MPA'],
+  'POST /api/staff/orders/:id/printed': ['ARZT', 'MPA'],
+  'POST /api/staff/orders/:id/signed': ['ARZT', 'MPA'],
   'GET /api/staff/recall': ['ARZT', 'MPA'],
   'POST /api/staff/patients/:id/invite': ['ARZT', 'MPA'],
   'POST /api/staff/patients/:id/control-done': ['ARZT'],
@@ -162,8 +164,8 @@ describe('Neuer Aktivierungscode', () => {
 describe('Standorte', () => {
   test('fremde Ärztin: Bestellung an anderem Standort 404, am eigenen Standort 403 (nicht verschreibend)', async () => {
     const huber = await login('huber@demo.example'); // Standort B
-    const marc = await one(`select o.id from rx_order o join patient p on p.id = o.patient_id where p.ref = 'P-1005' and o.status = 'EINGEGANGEN'`); // A, Keller
-    const jonas = await one(`select o.id from rx_order o join patient p on p.id = o.patient_id where p.ref = 'P-1003' and o.status = 'EINGEGANGEN'`); // B, Keller
+    const marc = await one(`select o.id from rx_order o join patient p on p.id = o.patient_id where p.ref = 'P-1005' and o.status = 'GESENDET'`); // A, Keller
+    const jonas = await one(`select o.id from rx_order o join patient p on p.id = o.patient_id where p.ref = 'P-1003' and o.status = 'GESENDET'`); // B, Keller
     assert.equal((await post(`/api/staff/orders/${marc.id}/approve`, huber, { months: 1 })).statusCode, 404);
     assert.equal((await post(`/api/staff/orders/${marc.id}/reject`, huber, { reason: 'Test Test' })).statusCode, 404);
     const r = await post(`/api/staff/orders/${jonas.id}/approve`, huber, { months: 1 });

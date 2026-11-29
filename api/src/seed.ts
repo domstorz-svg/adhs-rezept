@@ -6,6 +6,7 @@ import { encJson, encrypt, sha256 } from './crypto.js';
 import { audit } from './audit.js';
 import { hashPassword, normCode } from './routes/staff.js';
 import { DAY } from './domain.js';
+import { logEvent, type State } from './orderState.js';
 
 export const DEMO_PASSWORD = 'Demo-Praxis-2026';
 export const DEMO_CODES = { luca: 'DEMO-LUCA', elena: 'DEMO-ELENA' };
@@ -18,6 +19,7 @@ export async function seed() {
   const pw = await hashPassword(DEMO_PASSWORD);
 
   await tx(async (c) => {
+    await c.query(`select set_config('app.seed', 'on', true)`); // erlaubt Bestellungen mit Verlauf
     const site = async (n: string) => (await q('insert into site (name) values ($1) returning id', [n], c))[0].id;
     const A = await site('Standort A'), B = await site('Standort B'), C = await site('Standort C');
     const pharm = async (n: string, city: string) => (await q('insert into pharmacy (name, city, hin_address) values ($1,$2,$3) returning id', [n, city, `apotheke-${city.toLowerCase()}@demo.example`], c))[0].id;
@@ -56,24 +58,44 @@ export async function seed() {
     const marc = await patient({ name: 'Marc T.', born: 1994, site: A, pharmacy: see, doctor: keller, med: 'Lisdexamfetamin 30 mg', dose: '1-0-0', supply: 5, control: 88, streak: 95 });
     const elena = await patient({ name: 'Elena F.', born: 2001, site: B, pharmacy: rot, doctor: huber, med: 'Methylphenidat ret. 27 mg', dose: '1-0-0', supply: 20, control: 205, streak: 30, code: DEMO_CODES.elena });
 
-    const order = async (x: { no: number; pt: any; at: number; status: string; checkin: object; months: number; supplyAt: number; decided?: number; form?: string; shipped?: number; ready?: number; picked?: number; flags?: string[] }) => {
+    const order = async (x: { no: number; pt: any; at: number; status: State; checkin: object; months: number; supplyAt: number; decided?: number; form?: string; shipped?: number; ready?: number; picked?: number; flags?: string[] }) => {
       await c.query(
         `insert into rx_order (no, patient_id, medication_id, medication_name, dose_schema, months, approved_months, status, checkin_enc, flags, supply_days_at_order, created_at, updated_at, decided_by, decided_at, rx_form_no, shipped_at, ready_at, picked_up_at)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16,$17,$18)`,
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16,$17,$18) returning id`,
         [x.no, x.pt.p, x.pt.m, x.pt.med, x.pt.dose, x.months, x.decided !== undefined ? x.months : null, x.status, encJson(x.checkin), JSON.stringify(x.flags ?? []), x.supplyAt, ago(x.at),
           x.decided !== undefined ? keller : null, x.decided !== undefined ? ago(x.decided) : null, x.form ?? null, x.shipped !== undefined ? ago(x.shipped) : null, x.ready !== undefined ? ago(x.ready) : null, x.picked !== undefined ? ago(x.picked) : null]);
+      // Verlauf als Ereignisse (gleiche Quelle wie die Statusleiste der App).
+      const { id } = (await q('select id from rx_order where no = $1', [x.no], c))[0];
+      const P = { type: 'PATIENT' as const, id: x.pt.p, label: 'Patient' };
+      const K = { type: 'STAFF' as const, id: keller, label: 'Dr. med. A. Keller (Ärztin/Arzt)' };
+      const M = { type: 'STAFF' as const, label: 'MPA (Demo)' };
+      const steps: [State, typeof P | typeof K | typeof M, string, number | undefined][] = [
+        ['GESENDET', P, 'Bestellung aus der App', x.at],
+        ['FREIGEGEBEN', K, 'Ärztliche Freigabe', x.decided],
+        ['GEDRUCKT', M, 'Formular gedruckt', x.shipped !== undefined ? x.shipped + 0.1 : undefined],
+        ['UNTERSCHRIEBEN', K, 'Original von der Ärztin unterschrieben', x.shipped !== undefined ? x.shipped + 0.05 : undefined],
+        ['VERSENDET', M, 'Original an die Apotheke', x.shipped],
+        ['EINGETROFFEN', { type: 'PHARMACY', label: 'Apotheke' } as any, 'Apotheke meldet: eingetroffen', x.ready],
+        ['ABGEGEBEN', P, 'Patient hat abgeholt', x.picked],
+      ];
+      let prev: State | null = null;
+      for (const [to, actor, reason, d] of steps) {
+        if (d === undefined) break;
+        await logEvent(c, id, prev, to, actor, reason, ago(d));
+        prev = to;
+      }
     };
     const good = { Wirkung: 'gut', Nebenwirkungen: 'keine', Schlaf: 'gut' };
     // Verlauf (abgeschlossen)
-    await order({ no: 2011, pt: luca, at: 34, status: 'ABGEHOLT', checkin: good, months: 1, supplyAt: 8, decided: 33.8, form: 'ZH 0481 2201', shipped: 33.5, ready: 32, picked: 31 });
-    await order({ no: 2019, pt: sara, at: 95, status: 'ABGEHOLT', checkin: good, months: 3, supplyAt: 9, decided: 94.7, form: 'ZH 0481 2222', shipped: 94, ready: 92, picked: 91 });
-    await order({ no: 2024, pt: nina, at: 30, status: 'ABGEHOLT', checkin: good, months: 1, supplyAt: 6, decided: 29.9, form: 'ZH 0481 2240', shipped: 29.5, ready: 28, picked: 27 });
-    await order({ no: 2027, pt: marc, at: 27, status: 'ABGEHOLT', checkin: good, months: 1, supplyAt: 4, decided: 26.5, form: 'ZH 0481 2251', shipped: 26, ready: 25, picked: 25 });
+    await order({ no: 2011, pt: luca, at: 34, status: 'ABGEGEBEN', checkin: good, months: 1, supplyAt: 8, decided: 33.8, form: 'ZH 0481 2201', shipped: 33.5, ready: 32, picked: 31 });
+    await order({ no: 2019, pt: sara, at: 95, status: 'ABGEGEBEN', checkin: good, months: 3, supplyAt: 9, decided: 94.7, form: 'ZH 0481 2222', shipped: 94, ready: 92, picked: 91 });
+    await order({ no: 2024, pt: nina, at: 30, status: 'ABGEGEBEN', checkin: good, months: 1, supplyAt: 6, decided: 29.9, form: 'ZH 0481 2240', shipped: 29.5, ready: 28, picked: 27 });
+    await order({ no: 2027, pt: marc, at: 27, status: 'ABGEGEBEN', checkin: good, months: 1, supplyAt: 4, decided: 26.5, form: 'ZH 0481 2251', shipped: 26, ready: 25, picked: 25 });
     // Offen
     await order({ no: 2036, pt: sara, at: 1.2, status: 'FREIGEGEBEN', checkin: good, months: 3, supplyAt: 13, decided: 1.1 });
-    await order({ no: 2038, pt: nina, at: 0.1, status: 'EINGEGANGEN', checkin: good, months: 1, supplyAt: 3 });
-    await order({ no: 2039, pt: jonas, at: 0.4, status: 'EINGEGANGEN', checkin: { Wirkung: 'mittel', Nebenwirkungen: 'weniger Appetit', Schlaf: 'mittel' }, months: 1, supplyAt: 6 });
-    await order({ no: 2040, pt: marc, at: 0.9, status: 'EINGEGANGEN', checkin: good, months: 3, supplyAt: 6 });
+    await order({ no: 2038, pt: nina, at: 0.1, status: 'GESENDET', checkin: good, months: 1, supplyAt: 3 });
+    await order({ no: 2039, pt: jonas, at: 0.4, status: 'GESENDET', checkin: { Wirkung: 'mittel', Nebenwirkungen: 'weniger Appetit', Schlaf: 'mittel' }, months: 1, supplyAt: 6 });
+    await order({ no: 2040, pt: marc, at: 0.9, status: 'GESENDET', checkin: good, months: 3, supplyAt: 6 });
     await c.query(`select setval('order_no', 2040)`);
 
     // Freie Video-Kontrollen der nächsten zwei Wochen (Schweizer Zeit = UTC+1)

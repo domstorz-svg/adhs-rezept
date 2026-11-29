@@ -2,12 +2,13 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { one, q, tx } from '../db.js';
+import { one, pool, q, tx } from '../db.js';
 import { decrypt, encJson, encrypt, newToken, sha256 } from '../crypto.js';
 import { audit, type Actor } from '../audit.js';
 import { HttpError, parse } from '../http.js';
 import { requirePatient } from '../patientAuth.js';
-import { CHECKIN, CONTROL_INTERVAL_DAYS, DAY, EARLY_ORDER_DAYS, OPEN_STATUSES, REMIND_AT_DAYS, controlDue, orderNo, supplyDays, tabletsLeft } from '../domain.js';
+import { CHECKIN, CONTROL_INTERVAL_DAYS, DAY, EARLY_ORDER_DAYS, REMIND_AT_DAYS, controlDue, orderNo, supplyDays, tabletsLeft } from '../domain.js';
+import { OPEN_STATES, events, logEvent, transition } from '../orderState.js';
 import { normCode } from './staff.js';
 
 const pinSchema = z.string().regex(/^\d{6}$/, 'PIN muss 6 Ziffern haben');
@@ -137,7 +138,9 @@ export async function patientRoutes(app: FastifyInstance) {
         controlDueBy: p.last_control_at ? new Date(new Date(p.last_control_at).getTime() + CONTROL_INTERVAL_DAYS * DAY).toISOString() : null,
         controlDue: controlDue(p.last_control_at),
         nextAppointment: appt ? { at: appt.starts_at, minutes: appt.minutes, kind: appt.kind } : null,
-        order: o ? { id: o.id, no: orderNo(o.no), status: o.status, months: o.approved_months ?? o.months, createdAt: o.created_at, updatedAt: o.updated_at } : null,
+        // Statusleiste der App liest dieselben Ereignisse wie das Cockpit (eine Wahrheit). Ohne Personennamen der Praxis.
+        order: o ? { id: o.id, no: orderNo(o.no), status: o.status, months: o.approved_months ?? o.months, createdAt: o.created_at, updatedAt: o.updated_at,
+          events: (await events(pool, o.id)).map((e) => ({ state: e.to_state, at: e.at })) } : null,
         messages: msgs.n, unreadMessages: msgs.unread,
         reminder: rem?.remind_at ?? null,
       };
@@ -159,7 +162,7 @@ export async function patientRoutes(app: FastifyInstance) {
       }), req.body);
       const pid = req.patient!.patient_id;
       return tx(async (c) => {
-        const open = await one(`select id from rx_order where patient_id = $1 and status = any($2::order_status[])`, [pid, OPEN_STATUSES], c);
+        const open = await one(`select id from rx_order where patient_id = $1 and status = any($2::order_status[])`, [pid, OPEN_STATES], c);
         if (open) throw new HttpError(409, 'Es läuft schon eine Bestellung', 'OPEN_ORDER');
         const m = await one('select * from medication where patient_id = $1', [pid], c);
         const days = supplyDays(m);
@@ -171,6 +174,7 @@ export async function patientRoutes(app: FastifyInstance) {
           `insert into rx_order (patient_id, medication_id, medication_name, dose_schema, months, checkin_enc, flags, supply_days_at_order)
            values ($1,$2,$3,$4,$5,$6,$7,$8) returning id, no`,
           [pid, m.id, m.name, m.dose_schema, b.months, encJson({ Wirkung: b.Wirkung, Nebenwirkungen: b.Nebenwirkungen, Schlaf: b.Schlaf }), JSON.stringify(flags), days], c);
+        await logEvent(c, o.id, null, 'GESENDET', await actorOf(req), 'Bestellung aus der App');
         await c.query(`update reminder set done = true where patient_id = $1 and kind = 'ORDER'`, [pid]);
         await audit(c, await actorOf(req), 'order.submitted', 'rx_order', orderNo(o.no), { months: b.months, flags }, req.ip);
         return { id: o.id, no: orderNo(o.no) };
@@ -180,14 +184,24 @@ export async function patientRoutes(app: FastifyInstance) {
     r.post('/api/patient/orders/current/pickup', async (req) => {
       const pid = req.patient!.patient_id;
       return tx(async (c) => {
-        const o = await one(`select o.*, m.tablets_per_day, m.tablets_on_hand, m.counted_at from rx_order o join medication m on m.id = o.medication_id where o.patient_id = $1 and o.status = 'BEREIT' for update of o`, [pid], c);
+        const o = await one(`select o.*, m.tablets_per_day, m.tablets_on_hand, m.counted_at from rx_order o join medication m on m.id = o.medication_id where o.patient_id = $1 and o.status = 'EINGETROFFEN' for update of o`, [pid], c);
         if (!o) throw new HttpError(409, 'Nichts zum Abholen');
         const left = tabletsLeft(o);
         const added = Math.ceil(o.approved_months * 30 * o.tablets_per_day);
-        await c.query(`update rx_order set status = 'ABGEHOLT', picked_up_at = now(), updated_at = now() where id = $1`, [o.id]);
+        await transition(c, o.id, 'ABGEGEBEN', await actorOf(req), { reason: 'Patient hat abgeholt', action: 'rx.picked_up', ip: req.ip, set: { picked_up_at: new Date() } });
         await c.query('update medication set tablets_on_hand = $2, counted_at = now() where id = $1', [o.medication_id, left + added]);
         if (left === 0) await c.query('update patient set supply_ok_since = now() where id = $1', [pid]);
-        await audit(c, await actorOf(req), 'rx.picked_up', 'rx_order', orderNo(o.no), {}, req.ip);
+        return { ok: true };
+      });
+    });
+
+    // Patient zieht die eigene Bestellung zurück (solange die Ärztin noch nicht freigegeben hat).
+    r.post('/api/patient/orders/current/withdraw', async (req) => {
+      const pid = req.patient!.patient_id;
+      return tx(async (c) => {
+        const o = await one(`select id from rx_order where patient_id = $1 and status in ('VORBEREITET','GESENDET','KONTROLLE') for update`, [pid], c);
+        if (!o) throw new HttpError(409, 'Nichts zum Zurückziehen', 'INVALID_TRANSITION');
+        await transition(c, o.id, 'ZURUECKGEZOGEN', await actorOf(req), { reason: 'Vom Patienten zurückgezogen', action: 'order.withdrawn', ip: req.ip });
         return { ok: true };
       });
     });
@@ -228,7 +242,7 @@ export async function patientRoutes(app: FastifyInstance) {
         const o = await one(`select id, no, flags from rx_order where patient_id = $1 and status = 'KONTROLLE'`, [pid], c);
         if (o) {
           const flags = Array.from(new Set([...(o.flags as string[]), 'TERMIN_GEBUCHT']));
-          await c.query(`update rx_order set status = 'EINGEGANGEN', flags = $2, updated_at = now() where id = $1`, [o.id, JSON.stringify(flags)]);
+          await transition(c, o.id, 'GESENDET', await actorOf(req), { reason: 'Kontrolltermin gebucht', action: 'order.returned', ip: req.ip, set: { flags } });
         }
         await audit(c, await actorOf(req), 'appointment.booked', 'appointment_slot', id, { at: s.starts_at, order: o ? orderNo(o.no) : null }, req.ip);
         return { ok: true, orderReturned: !!o };

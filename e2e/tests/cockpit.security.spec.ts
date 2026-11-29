@@ -56,7 +56,17 @@ test.describe('Cockpit: Rollen und Sicherheit', () => {
     await staffLogin(page, /Graf/);
     await expect(page.getByRole('heading', { name: 'Rezept-Versand' })).toBeVisible();
     // Fehler verhindern: «Versendet» erst mit Formular-Nummer.
+    // Seed: Saras Bestellung (Standort C) ist freigegeben → drucken, unterschreiben, dann Formular-Nr.
+    const sara = page.locator('tr', { hasText: 'Sara K.' }).first();
+    if (await sara.getByRole('button', { name: 'Drucken' }).count()) {
+      const [popup] = await Promise.all([page.context().waitForEvent('page'), sara.getByRole('button', { name: 'Drucken' }).click()]);
+      await popup.close();
+      await expect(sara.getByRole('button', { name: 'Unterschrieben' })).toBeVisible();
+    }
+    if (await sara.getByRole('button', { name: 'Unterschrieben' }).count()) await sara.getByRole('button', { name: 'Unterschrieben' }).click();
+    if (await sara.count()) await expect(sara.getByLabel('Formular-Nummer')).toBeVisible();
     const ship = page.getByRole('button', { name: 'Versendet' }).first();
+    if (await sara.count()) await expect(ship).toBeVisible();
     if (await ship.count()) {
       await expect(ship).toBeDisabled();
       await page.getByLabel('Formular-Nummer').first().fill('ZH 0481 9999');
