@@ -44,6 +44,17 @@ test.describe('Patienten-App (Web-Vorschau)', () => {
     await expect(page.getByText('Aus: Du bestellst selbst.')).toBeVisible();
   });
 
+  test('Erinnerungen: Anker wählen, «Später» nur mit konkretem Anker', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!, { tablets: 5 });
+    await activateApp(page, p);
+    await page.getByText('Wenn ich zu Hause bin', { exact: true }).click();
+    await expect(page.getByText(/Okay\. Wir erinnern dich .* um \d\d:\d\d\./)).toBeVisible();
+    await page.getByRole('tab', { name: /Ich/ }).click();
+    await expect(page.getByText('Höchstens eine pro Tag, nie zwischen 21 und 7 Uhr. Sie enden, sobald du bestellt hast.')).toBeVisible();
+    await page.getByRole('button', { name: '09:00' }).click();
+    await expect(page.getByRole('button', { name: '09:00' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   test('Vorrat korrigieren mit Plus/Minus, ohne Tastatur', async ({ page, baseURL }) => {
     const p = await freshPatient(baseURL!, { tablets: 20 });
     await activateApp(page, p);

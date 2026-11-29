@@ -11,6 +11,11 @@ import { CHECKIN, CONTROL_INTERVAL_DAYS, DAY, EARLY_ORDER_DAYS, REMIND_AT_DAYS, 
 import { OPEN_STATES, events, logEvent, transition } from '../orderState.js';
 import { supply } from '../supply.js';
 import { orderFlags, prepareFor, sendPrepared } from '../autopilot.js';
+import { SNOOZE, cancelPending, planFor, snooze } from '../reminders.js';
+import { isExpoToken } from '../push.js';
+
+export const WAKE_TIMES = ['07:00', '07:30', '08:00', '08:30', '09:00', '09:30', '10:00'] as const;
+export const HOME_TIMES = ['16:00', '16:30', '17:00', '17:30', '18:00', '18:30', '19:00', '19:30', '20:00', '20:30'] as const;
 import { decJson } from '../crypto.js';
 import { normCode } from './staff.js';
 
@@ -123,7 +128,7 @@ export async function patientRoutes(app: FastifyInstance) {
     r.get('/api/patient/home', async (req) => {
       const pid = req.patient!.patient_id;
       // Autopilot sofort prüfen (zusätzlich zum Job), damit die vorbereitete Bestellung beim Öffnen da ist.
-      await tx((c) => prepareFor(c, pid));
+      await tx(async (c) => { await prepareFor(c, pid); await planFor(c, pid); });
       const p = await one(
         `select p.*, ph.name pharmacy, d.display_name doctor, m.id med_id, m.name med, m.dose_schema, m.tablets_per_day, m.tablets_on_hand, m.counted_at, m.pause_weekdays
            from patient p join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = p.doctor_id join medication m on m.patient_id = p.id
@@ -151,6 +156,7 @@ export async function patientRoutes(app: FastifyInstance) {
           events: (await events(pool, o.id)).map((e) => ({ state: e.to_state, at: e.at })), autopilot: o.autopilot,
           prepared: o.status === 'VORBEREITET' ? { needsCheckin: o.needs_checkin, checkin: o.needs_checkin ? null : decJson(o.checkin_enc) } : null } : null,
         autopilot: { on: p.autopilot, days: p.autopilot_days, chosen: !!p.autopilot_chosen_at },
+        anchors: { wake: String(p.anchor_wake).slice(0, 5), home: String(p.anchor_home).slice(0, 5) },
         messages: msgs.n, unreadMessages: msgs.unread,
         reminder: rem?.remind_at ?? null,
       };
@@ -195,6 +201,7 @@ export async function patientRoutes(app: FastifyInstance) {
            values ($1,$2,$3,$4,$5,$6,$7,$8) returning id, no`,
           [pid, m.id, m.name, m.dose_schema, b.months, encJson({ Wirkung: b.Wirkung, Nebenwirkungen: b.Nebenwirkungen, Schlaf: b.Schlaf }), JSON.stringify(flags), days], c);
         await logEvent(c, o.id, null, 'GESENDET', await actorOf(req), 'Bestellung aus der App');
+        await cancelPending(c, pid, 'Bestellt');
         await c.query(`update reminder set done = true where patient_id = $1 and kind = 'ORDER'`, [pid]);
         await audit(c, await actorOf(req), 'order.submitted', 'rx_order', orderNo(o.no), { months: b.months, flags }, req.ip);
         return { id: o.id, no: orderNo(o.no) };
@@ -245,18 +252,35 @@ export async function patientRoutes(app: FastifyInstance) {
       });
     });
 
+    // «Später» nur mit konkreten Ankern (G6), in Schweizer Zeit, nie in der Ruhezeit 21–7 Uhr.
     r.post('/api/patient/reminders', async (req) => {
-      const b = parse(z.object({ preset: z.enum(['today18', 'tomorrow08']) }), req.body);
-      // Schweizer Zeit; im MVP fest UTC+1 (Winterzeit).
-      const now = new Date();
-      const local = new Date(now.getTime() + 3600_000);
-      const at = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + (b.preset === 'tomorrow08' ? 1 : 0), b.preset === 'today18' ? 17 : 7, 0));
-      if (at < now) at.setUTCDate(at.getUTCDate() + 1);
+      const b = parse(z.object({ preset: z.enum([...SNOOZE, 'tomorrow08']) }), req.body);
+      const preset = b.preset === 'tomorrow08' ? 'tomorrow_wake' : b.preset; // ältere App-Versionen
       return tx(async (c) => {
-        await c.query(`update reminder set done = true where patient_id = $1 and kind = 'ORDER' and not done`, [req.patient!.patient_id]);
-        await c.query(`insert into reminder (patient_id, remind_at, kind) values ($1, $2, 'ORDER')`, [req.patient!.patient_id, at]);
-        return { remindAt: at.toISOString() };
+        const at = await snooze(c, req.patient!.patient_id, preset);
+        await audit(c, await actorOf(req), 'reminder.snoozed', 'patient', req.patient!.ref, { preset }, req.ip);
+        return { remindAt: at.toISOString(), preset };
       });
+    });
+
+    // Alltags-Anker für Erinnerungen (Auswahl, keine freie Uhrzeit).
+    r.post('/api/patient/anchors', async (req) => {
+      const b = parse(z.object({ wake: z.enum(WAKE_TIMES), home: z.enum(HOME_TIMES) }), req.body);
+      return tx(async (c) => {
+        await c.query('update patient set anchor_wake = $2, anchor_home = $3 where id = $1', [req.patient!.patient_id, b.wake, b.home]);
+        // Geplante, noch nicht gesendete Stufen mit den neuen Ankern neu planen.
+        await c.query(`update notification set cancelled_at = now(), cancel_reason = 'Anker geändert' where patient_id = $1 and kind = 'LADDER' and sent_at is null and cancelled_at is null`, [req.patient!.patient_id]);
+        await planFor(c, req.patient!.patient_id);
+        return { ok: true };
+      });
+    });
+
+    // Push-Token dieses Geräts (Expo). Ohne Token gibt es keine Pushs, die App funktioniert trotzdem.
+    r.post('/api/patient/push-token', async (req) => {
+      const b = parse(z.object({ token: z.string().max(250).nullable() }), req.body);
+      if (b.token !== null && !isExpoToken(b.token)) throw new HttpError(400, 'Ungültiges Token', 'VALIDATION');
+      await q('update patient_device set push_token = $2 where id = $1', [req.patient!.device_id, b.token]);
+      return { ok: true };
     });
 
     r.get('/api/patient/slots', async (req) => {

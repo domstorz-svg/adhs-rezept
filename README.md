@@ -107,6 +107,7 @@ Bekannte Restrisiken (vor Pilot klären):
 - **Personal ohne Standort** (Ärztin/MPA) sieht keine fremden Patienten statt alle.
 - **Fremde Bestellungen** liefern 404 statt 403.
 - **TRUST_PROXY=true** bleibt möglich, warnt aber; empfohlen ist die Proxy-IP.
+- **Push**: Standard `PUSH_PROVIDER=log` (nichts verlässt den Server). Der Expo-Versand ist eingebaut, aber nur mit ausdrücklicher Einstellung aktiv, weil er Dienste ausserhalb der Schweiz nutzt.
 - **Design**: Der klickbare Prototyp war von dieser Umgebung aus nicht erreichbar. Der Feinschliff folgt den Farben, Schriften und Mustern, die bereits aus dem Prototyp im Code stehen (tiefes Grün, warmes Gelb, Lexend/Outfit, «Du bist dran / Praxis ist dran», Tablettenreihe, Fokus-Karte), und gängigen ADHS-Prinzipien (Fehler verhindern, Zeit sichtbar machen, keine Beschämung, wenig Reize). Abgleich mit dem Prototyp bitte noch von Hand.
 - **Demo-Datenbank** wurde für die neuen Demo-Konten zurückgesetzt (nur Demo-Daten).
 
@@ -127,6 +128,7 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 | 1 | Bestellkern als Zustandsmaschine | fertig: 12 Zustände, Übergangstabelle in Code und Datenbank (Trigger), Ereignisse mit Person/Zeit/Grund, Hash-Protokoll, Verfall nach 48 h/30 Tagen, Zurückziehen durch Patient, Rezept-Strasse drucken → unterschreiben → versenden |
 | 2 | Vorrats-Engine | fertig: Einzeldosen und Pausentage, Schweizer Zeit inkl. Zeitumstellung, ehrliche Unsicherheit («etwa»), wöchentliche Mini-Frage mit Plus/Minus |
 | 3 | Autopilot | fertig: einmalige Wahl nach der Aktivierung (Standard an, 7–14 Tage, Standard 10), vorbereitete Bestellung mit letztem Check-in, «Passt, senden», «Etwas ändern», Einstellungen unter «Ich», Job alle 10 Min., 72 h Pause nach Zurückziehen/Ablehnung |
+| 4 | Erinnerungs-Leiter | fertig: Stufen −10/−7/−5/−2 an Ankern, Europe/Zurich, Ruhezeit 21–7, max. 1 pro Tag, Ende bei Bestellung, «Später» nur mit Ankern, Push ohne Inhalt (Expo; Demo: nur Protokoll), Status-Pushs, App lädt bei Push statt alle 8 s |
 
 ## Zusammenfassung Nachtarbeit (29./30.11.2026)
 
@@ -166,6 +168,6 @@ Stand 29.11.2026:
 Nächste Schritte:
 
 1. **Hosting für Testpersonen**: Schweizer Anbieter (z. B. Infomaniak, Exoscale), HTTPS, `SECURE_COOKIES=true`, `TRUST_PROXY=<Proxy-IP>`, eigener `DATA_KEY`.
-2. **Push-Mitteilungen** ohne Inhalt (Expo Notifications) statt Abfragen alle 8 s; Erinnerungen (`reminder`) per Job verschicken.
+2. **Push-Versand einschalten**: EAS-Projekt anlegen (`extra.eas.projectId`), `PUSH_PROVIDER=expo` und `EXPO_ACCESS_TOKEN` setzen. Achtung: Expo und APNs/FCM laufen nicht in der Schweiz; der Inhalt ist deshalb immer neutral. Vor dem Pilot klären, ob das genügt.
 3. Sicherheit vor Pilot: Key-Rotation, Trennung Identitäts-/Gesundheitsdatenbank, Passkeys, externer Pentest, DSFA.
-4. Zeitzone: Erinnerungen rechnen fest mit UTC+1 (`api/src/routes/patient.ts`), auf Europe/Zurich umstellen.
+4. ~~Zeitzone~~: erledigt in PR 2 und 4 (Europe/Zurich).

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { clearBadge, onPush, registerPush } from './push';
 import { api, ApiError, fmtDate, fmtShort, fmtSlot, fmtTime, type Home } from './api';
 import { C, F } from './theme';
 import { Big, Card, Check, Chip, Cta, Dots, Pills, T, Tile, Track, Whose } from './ui';
 
+type Snooze = 'today18' | 'tomorrow_wake' | 'at_home';
 type Tab = 'home' | 'termine' | 'nachrichten' | 'profil';
 type View_ = { kind: 'tab' } | { kind: 'flow'; initial?: Record<string, string> } | { kind: 'sent' } | { kind: 'picked'; until: string; streak: number };
 
@@ -22,8 +24,13 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
   const load = useCallback((background = false) => { api<Home>('/home', undefined, true, background).then(setHome).catch(() => {}); }, []);
   useEffect(() => {
     load();
-    const t = setInterval(() => load(true), 8000); // im echten Betrieb: Push ohne Inhalt statt Abfragen
-    return () => clearInterval(t);
+    // Telefon: Push ohne Inhalt löst das Neuladen aus, dazu beim Zurückkehren in die App. Web-Vorschau: alle 30 s.
+    void registerPush();
+    void clearBadge();
+    const off = onPush(() => load());
+    const st = AppState.addEventListener('change', (s) => { if (s === 'active') { load(); void clearBadge(); } });
+    const t = Platform.OS === 'web' ? setInterval(() => load(true), 30_000) : undefined;
+    return () => { off(); st.remove(); if (t) clearInterval(t); };
   }, [load]);
 
   const go = (t: Tab) => { setTab(t); setView({ kind: 'tab' }); };
@@ -66,10 +73,19 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
 function HomeTab({ home, reload, go, onStart, onPicked, onSent, toast }: { home: Home; reload: () => void; go: (t: Tab) => void; onSent: () => void; onStart: (initial?: Record<string, string>) => void; onPicked: () => void; toast: (t: string) => void }) {
   const o = home.order;
   const low = home.supplyDays <= home.remindAtDays;
-  const later = async (preset: 'today18' | 'tomorrow08') => {
-    try { const r = await api<{ remindAt: string }>('/reminders', { preset }); toast(`Okay. Wir erinnern dich ${preset === 'today18' ? 'heute' : 'morgen'} um ${fmtTime(r.remindAt)}.`); reload(); }
+  const later = async (preset: Snooze) => {
+    try { const r = await api<{ remindAt: string }>('/reminders', { preset }); toast(`Okay. Wir erinnern dich ${fmtShort(r.remindAt)} um ${fmtTime(r.remindAt)}.`); reload(); }
     catch (e) { toast((e as ApiError).message); }
   };
+  const laterChips = (
+    <View style={m.later}>
+      <T style={m.capText}>{home.reminder ? `Erinnerung ${fmtShort(home.reminder)} ${fmtTime(home.reminder)}` : 'Nicht jetzt?'}</T>
+      {/* G6: «Später» nur mit konkretem Anker. */}
+      <Chip label="Heute 18:00" onPress={() => later('today18')} />
+      <Chip label="Morgen nach dem Aufstehen" onPress={() => later('tomorrow_wake')} />
+      <Chip label="Wenn ich zu Hause bin" onPress={() => later('at_home')} />
+    </View>
+  );
   const pickup = async () => { try { await api('/orders/current/pickup', {}); onPicked(); } catch (e) { toast((e as ApiError).message); } };
 
   const [sending, setSending] = useState(false);
@@ -92,11 +108,7 @@ function HomeTab({ home, reload, go, onStart, onPicked, onSent, toast }: { home:
         <Pressable accessibilityRole="button" onPress={() => onStart({ ...prev, Menge: o.months === 3 ? '3 Monate' : '1 Monat' })} style={m.linkBtn}>
           <T style={m.link}>Etwas ändern</T>
         </Pressable>
-        <View style={m.later}>
-          <T style={m.capText}>{home.reminder ? `Erinnerung ${fmtShort(home.reminder)} ${fmtTime(home.reminder)}` : 'Nicht jetzt?'}</T>
-          <Chip label="Heute 18:00" onPress={() => later('today18')} />
-          <Chip label="Morgen früh" onPress={() => later('tomorrow08')} />
-        </View>
+        {laterChips}
       </Card>
     );
   } else if (!o || ['ABGEGEBEN', 'ABGELEHNT', 'ZURUECKGEZOGEN', 'VERFALLEN', 'VORBEREITET'].includes(o.status)) {
@@ -109,11 +121,7 @@ function HomeTab({ home, reload, go, onStart, onPicked, onSent, toast }: { home:
         <View style={m.cap}><T style={m.capText}>{home.supplyDays} Tage · {home.medication.tabletsLeft} Tabletten</T><T style={m.capText}>{home.medication.name.split(' ')[0]}</T></View>
         {(low || o?.status === 'VORBEREITET') && <Cta label="Nachbestellen" hint={`${Q.length} kurze Fragen`} onPress={() => onStart()} />}
         {low && (
-          <View style={m.later}>
-            <T style={m.capText}>{home.reminder ? `Erinnerung ${fmtShort(home.reminder)} ${fmtTime(home.reminder)}` : 'Nicht jetzt?'}</T>
-            <Chip label="Heute 18:00" onPress={() => later('today18')} />
-            <Chip label="Morgen früh" onPress={() => later('tomorrow08')} />
-          </View>
+          laterChips
         )}
         {!low && <T style={m.hint}>Wir erinnern dich, wenn noch {home.remindAtDays} Tage übrig sind.</T>}
         {o?.status === 'ABGELEHNT' && <Pressable onPress={() => go('nachrichten')} style={m.alert}><T style={{ color: '#6b4a00' }}>Die Praxis hat dir zu deiner letzten Bestellung geschrieben. Antippen zum Lesen.</T></Pressable>}
@@ -393,6 +401,23 @@ function Nachrichten({ reload, toast }: { reload: () => void; toast: (t: string)
   );
 }
 
+/** Erinnerungen an Alltags-Ankern statt Uhrzeit (G6). Je höchstens 4 Möglichkeiten (G1). */
+function AnchorSettings({ home, reload, toast }: { home: Home; reload: () => void; toast: (t: string) => void }) {
+  const save = async (wake: string, at: string) => {
+    try { await api('/anchors', { wake, home: at }); reload(); } catch (e) { toast((e as ApiError).message); }
+  };
+  return (
+    <Card>
+      <T style={m.lbl}>Erinnerungen</T>
+      <T style={m.hint}>Höchstens eine pro Tag, nie zwischen 21 und 7 Uhr. Sie enden, sobald du bestellt hast.</T>
+      <T style={{ fontFamily: F.textSemi }}>Nach dem Aufstehen</T>
+      <View style={m.later}>{['07:00', '07:30', '08:00', '09:00'].map((t) => <Chip key={t} label={t} selected={home.anchors.wake === t} onPress={() => save(t, home.anchors.home)} />)}</View>
+      <T style={{ fontFamily: F.textSemi }}>Wenn ich zu Hause bin</T>
+      <View style={m.later}>{['17:00', '18:00', '18:30', '19:30'].map((t) => <Chip key={t} label={t} selected={home.anchors.home === t} onPress={() => save(home.anchors.wake, t)} />)}</View>
+    </Card>
+  );
+}
+
 function AutopilotSettings({ home, reload, toast }: { home: Home; reload: () => void; toast: (t: string) => void }) {
   const save = async (on: boolean, days: number) => {
     try { await api('/settings', { autopilot: on, autopilotDays: days }); toast(on ? `Autopilot an: bei ${days} Tagen liegt alles bereit.` : 'Autopilot aus. Du bestellst selbst.'); reload(); }
@@ -427,6 +452,7 @@ function Profil({ home, reload, onLogout, toast }: { home: Home; reload: () => v
         <T style={m.hint}>{home.medication.dose}{home.medication.pauseWeekdays.length ? ` · Pause: ${home.medication.pauseWeekdays.map((d) => ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d]).join(', ')}` : ''} · Ärztin: {home.doctor} · Apotheke: {home.pharmacy}</T>
       </Card>
       <AutopilotSettings home={home} reload={reload} toast={toast} />
+      <AnchorSettings home={home} reload={reload} toast={toast} />
       <Card>
         <T style={m.lbl}>Vorrat stimmt nicht?</T>
         <T style={m.hint}>Zähl kurz nach. Die App rechnet mit {home.medication.tabletsLeft} Tabletten.</T>

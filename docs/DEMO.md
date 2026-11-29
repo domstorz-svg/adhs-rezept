@@ -46,7 +46,7 @@ Ohne früheren Check-in (neue Patientin) fragt die App einmal die vier Fragen:
 
 | | |
 |---|---|
-| <img src="screenshots/app-04-heute.png" width="240" alt="Heute-Karte mit Tablettenreihe"> | **Heute**: Die Tablettenreihe zeigt den Vorrat als Bild. Bei wenig Vorrat steht oben **«Du bist dran»**. **Nachbestellen** antippen. «Nicht jetzt?» stellt eine Erinnerung für heute 18:00 oder morgen früh. |
+| <img src="screenshots/app-04-heute.png" width="240" alt="Heute-Karte mit Tablettenreihe"> | **Heute**: Die Tablettenreihe zeigt den Vorrat als Bild. Bei wenig Vorrat steht oben **«Du bist dran»**. **Nachbestellen** antippen. «Nicht jetzt?» bietet nur konkrete Zeitpunkte: heute 18:00, morgen nach dem Aufstehen, wenn ich zu Hause bin. |
 | <img src="screenshots/app-05-frage1.png" width="240" alt="Frage 1 von 4"> | Eine Frage pro Bildschirm, **«Frage 1 von 4»** oben rechts. Ein Tipp auf eine Antwort genügt, es geht von selbst weiter. Ein versehentlicher Doppeltipp überspringt keine Frage. |
 | <img src="screenshots/app-06-zusammenfassung.png" width="240" alt="Zusammenfassung"> | **Alles richtig?** Eine Antwort antippen, um sie zu ändern. Danach geht es direkt hierher zurück. **Senden**. |
 | <img src="screenshots/app-07-gesendet.png" width="240" alt="Gesendet"> | **«Gesendet. Fertig.»** Mehr muss die Patientin nicht tun. |
@@ -116,7 +116,9 @@ Hinter jedem Schritt steht die Zustandsmaschine des Bestellkerns (`api/src/order
 | <img src="screenshots/app-10-abgeholt.png" width="240" alt="Vorrat aufgefüllt"> | Der Vorrat ist aufgefüllt, die nächste Erinnerung kommt von selbst. |
 | <img src="screenshots/app-11-termine.png" width="240" alt="Termine"> | **Termine**: freie Video-Kontrollen, ein Tipp bucht. Wartet eine Bestellung auf eine Kontrolle, geht sie mit dem Termin zurück zur Ärztin. |
 | <img src="screenshots/app-12-nachrichten.png" width="240" alt="Nachrichten"> | **Nachrichten**: sicher zwischen Patientin und Praxis, verschlüsselt gespeichert, keine Mail. |
-| <img src="screenshots/app-13-ich.png" width="240" alt="Ich"> | **Ich**: Medikament, Vorrat korrigieren, angemeldete Geräte, **Alle Geräte abmelden**, **App sperren**. |
+| <img src="screenshots/app-13-ich.png" width="240" alt="Ich"> | **Ich**: Medikament, Autopilot, **Erinnerungen** (Anker «nach dem Aufstehen» und «wenn ich zu Hause bin»), Vorrat korrigieren, angemeldete Geräte, **Alle Geräte abmelden**, **App sperren**. |
+
+**Erinnerungs-Leiter** (läuft im Hintergrund, alle 5 Minuten): 10 Tage vor leer ein Push am Morgen-Anker, 7 Tage eine Zahl auf dem App-Symbol, 5 Tage ein Push am Abend-Anker, 2 Tage sieht die MPA die Person im Cockpit. Höchstens eine Erinnerung pro Tag, nie zwischen 21 und 7 Uhr, Schluss sobald bestellt ist. Der Push sagt nur «Es gibt etwas Neues in der App.». In der Demo werden Pushs nicht verschickt, sondern nur protokolliert (`PUSH_PROVIDER=expo` schaltet den Versand ein).
 
 ## 6. Praxisleitung und Admin
 

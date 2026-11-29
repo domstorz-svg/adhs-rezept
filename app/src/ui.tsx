@@ -61,7 +61,7 @@ export function Whose({ you, label }: { you: boolean; label?: string }) {
 
 export function Chip({ label, selected, onPress }: { label: string; selected?: boolean; onPress: () => void }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={[s.chip, selected && { backgroundColor: C.forest, borderColor: C.forest }]}>
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} aria-pressed={selected === undefined ? undefined : !!selected} onPress={onPress} style={[s.chip, selected && { backgroundColor: C.forest, borderColor: C.forest }]}>
       <Text style={[s.chipText, selected && { color: '#fff' }]}>{label}</Text>
     </Pressable>
   );

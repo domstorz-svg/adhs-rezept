@@ -139,7 +139,7 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await shot(app, 'app-12-nachrichten');
   await app.getByRole('tab', { name: /Ich/ }).click();
   await expect(app.getByText('Angemeldete Geräte')).toBeVisible();
-  await shot(app, 'app-13-ich');
+  await shot(app, 'app-13-ich', true);
   await appCtx.close();
 
   // Autopilot: Luca hat 9 Tage Vorrat und einen früheren Check-in → fertig vorbereitet, ein Tipp.

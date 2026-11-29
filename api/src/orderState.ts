@@ -5,6 +5,10 @@ import { audit, type Actor } from './audit.js';
 import { one, q, type Q } from './db.js';
 import { HttpError } from './http.js';
 import { orderNo } from './domain.js';
+import { cancelPending, notifyStatus } from './reminders.js';
+
+/** Statuswechsel, die der Patient per (neutralem) Push erfährt: Handlung nötig oder Sorge genommen. */
+const PUSH_ON: readonly string[] = ['FREIGEGEBEN', 'KONTROLLE', 'EINGETROFFEN', 'ABGELEHNT'];
 
 export const STATES = [
   'VORBEREITET', 'GESENDET', 'KONTROLLE', 'FREIGEGEBEN', 'GEDRUCKT', 'UNTERSCHRIEBEN', 'VERSENDET',
@@ -65,6 +69,10 @@ export async function transition(c: Q, orderId: string, to: State, actor: Actor,
     `update rx_order set status = $2, updated_at = now()${final ? ', closed_at = now()' : ''}${cols.map((k, i) => `, ${k} = $${i + 3}`).join('')} where id = $1`,
     [orderId, to, ...cols.map((k) => (k === 'flags' ? JSON.stringify(set[k]) : set[k]))]);
   await logEvent(c, orderId, o.status, to, actor, opts.reason);
+  // Erinnerungs-Leiter endet mit der Bestellung; Statuswechsel mit Handlung oder Entlastung lösen einen neutralen Push aus.
+  const pid = (await one<{ patient_id: string }>('select patient_id from rx_order where id = $1', [orderId], c))!.patient_id;
+  if (to === 'GESENDET') await cancelPending(c, pid, 'Bestellt');
+  if (PUSH_ON.includes(to)) await notifyStatus(c, pid);
   await audit(c, actor, opts.action ?? `order.${to.toLowerCase()}`, 'rx_order', orderNo(o.no), { from: o.status, to, reason: opts.reason, ...(opts.details ?? {}) }, opts.ip);
   return { from: o.status, to, no: o.no };
 }

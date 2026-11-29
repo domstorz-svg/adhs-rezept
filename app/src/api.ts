@@ -39,6 +39,7 @@ export type Home = {
   order: { id: string; no: string; status: string; months: number; createdAt: string; updatedAt: string; events: { state: string; at: string }[]; autopilot: boolean;
     prepared: { needsCheckin: boolean; checkin: Record<string, string> | null } | null } | null;
   autopilot: { on: boolean; days: number; chosen: boolean };
+  anchors: { wake: string; home: string };
   messages: number; unreadMessages: number; reminder: string | null;
 };
 
