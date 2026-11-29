@@ -1,0 +1,39 @@
+import { expect, test } from '@playwright/test';
+import { activateApp, freshPatient, typePin } from './helpers';
+
+test.describe('Patienten-App (Web-Vorschau)', () => {
+  test('Aktivieren und in 4 Fragen nachbestellen', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!, { tablets: 5 });
+    await activateApp(page, p);
+    await expect(page.getByText('Du bist dran')).toBeVisible();
+
+    await page.getByText('Nachbestellen', { exact: true }).click();
+    await expect(page.getByText('Frage 1 von 4')).toBeVisible();
+    // Doppeltipp darf keine Frage überspringen
+    await page.getByText('gut', { exact: true }).first().dblclick();
+    await expect(page.getByText('Frage 2 von 4')).toBeVisible();
+    await page.getByText('keine', { exact: true }).click();
+    await expect(page.getByText('Frage 3 von 4')).toBeVisible();
+    await page.getByText('gut', { exact: true }).first().click();
+    await expect(page.getByText('Frage 4 von 4')).toBeVisible();
+    await page.getByText('1 Monat', { exact: true }).click();
+    await expect(page.getByText('Fast fertig')).toBeVisible();
+    await page.getByText('Senden', { exact: true }).click();
+    await expect(page.getByText('Du musst jetzt nichts mehr tun.', { exact: false })).toBeVisible();
+
+    await page.getByText('Zur Übersicht').click();
+    await expect(page.getByText('Praxis ist dran')).toBeVisible();
+  });
+
+  test('Sperren, falsche PIN zählt herunter, richtige entsperrt', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!);
+    await activateApp(page, p, '730514');
+    await page.getByRole('tab', { name: /Ich/ }).click();
+    await page.getByText('App sperren').click();
+    await expect(page.getByText('App entsperren')).toBeVisible();
+    await typePin(page, '111112');
+    await expect(page.getByText(/PIN falsch\. Noch 4 Versuche/)).toBeVisible();
+    await typePin(page, '730514');
+    await expect(page.getByText(/Tage ohne Lücke/)).toBeVisible();
+  });
+});

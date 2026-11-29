@@ -4,3 +4,5 @@ dist
 .expo
 web-build
 *.log
+test-results
+playwright-report

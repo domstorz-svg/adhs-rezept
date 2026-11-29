@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API-Tests, Build Cockpit
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: adhs
+          POSTGRES_PASSWORD: adhs_dev
+          POSTGRES_DB: adhs
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U adhs -d adhs"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgres://adhs:adhs_dev@localhost:5432/adhs
+      LOG_LEVEL: silent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build -w api
+      - run: npm run build -w cockpit
+      - run: npm test -w api
+
+  app:
+    name: Typecheck Patienten-App
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit -p .
+
+  e2e:
+    name: E2E (Playwright gegen Docker-Demo)
+    runs-on: ubuntu-latest
+    needs: [api, app]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Demo starten
+        run: docker compose up --build -d --wait --wait-timeout 180
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - working-directory: e2e
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - working-directory: e2e
+        run: npx playwright test
+      - name: Logs bei Fehler
+        if: failure()
+        run: docker compose logs --no-color web | tail -200
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7
