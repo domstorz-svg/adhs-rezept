@@ -33,8 +33,8 @@ export async function api<T = any>(path: string, body?: unknown, auth = true, ba
 }
 
 export type Home = {
-  firstName: string; medication: { name: string; dose: string; tabletsPerDay: number; tabletsLeft: number };
-  supplyDays: number; supplyUntil: string; remindAtDays: number; pharmacy: string; doctor: string; streakDays: number;
+  firstName: string; medication: { name: string; dose: string; tabletsPerDay: number; tabletsLeft: number; pauseWeekdays: number[] };
+  supplyDays: number; supplyUntil: string; supplyUncertainDays: number; supplyCheck: { due: boolean; tablets: number }; remindAtDays: number; pharmacy: string; doctor: string; streakDays: number;
   controlDueBy: string | null; controlDue: boolean; nextAppointment: { at: string; minutes: number; kind: string } | null;
   order: { id: string; no: string; status: string; months: number; createdAt: string; updatedAt: string; events: { state: string; at: string }[] } | null;
   messages: number; unreadMessages: number; reminder: string | null;

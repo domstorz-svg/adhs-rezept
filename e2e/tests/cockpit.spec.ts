@@ -1,5 +1,5 @@
 import { expect, request, test } from '@playwright/test';
-import { freshPatient, staffLogin } from './helpers';
+import { activationSlot, freshPatient, staffLogin } from './helpers';
 
 test.describe('Praxis-Cockpit', () => {
   test('Ärztin: Fokus-Modus mit Rückgängig-Fenster', async ({ page, baseURL }) => {
@@ -55,6 +55,7 @@ test.describe('Praxis-Cockpit', () => {
 /** Bestellung als Patient über die API (Aktivierung + Bestellung), ohne Oberfläche. */
 async function placeOrder(baseURL: string, p: { code: string; birthYear: number }) {
   const ctx = await request.newContext({ baseURL });
+  await activationSlot();
   const a = await ctx.post('/api/patient/activate', { data: { code: p.code, birthYear: p.birthYear, deviceName: 'E2E', pin: '482913' } });
   expect(a.status(), await a.text()).toBe(200);
   const { token } = await a.json();

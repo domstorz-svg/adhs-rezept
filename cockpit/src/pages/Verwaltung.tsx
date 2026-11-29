@@ -67,13 +67,14 @@ export function Verwaltung({ ctx }: { ctx: Ctx }) {
 }
 
 function NewPatient({ meta, onClose, onCreated, ctx }: { meta: Meta; onClose: () => void; onCreated: (name: string, code: string) => void; ctx: Ctx }) {
-  const [f, setF] = useState({ name: '', birthYear: '', siteId: meta.sites[0]?.id, pharmacyId: meta.pharmacies[0]?.id, doctorId: meta.doctors[0]?.id, medication: 'Methylphenidat ret. 36 mg', doseSchema: '1-0-0', tabletsOnHand: '30' });
+  const [f, setF] = useState({ name: '', birthYear: '', siteId: meta.sites[0]?.id, pharmacyId: meta.pharmacies[0]?.id, doctorId: meta.doctors[0]?.id, medication: 'Methylphenidat ret. 36 mg', doseSchema: '1-0-0', tabletsOnHand: '30', weekendPause: false });
   const [err, setErr] = useState<string | null>(null);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(null);
     try {
-      const r = await post('/patients', { ...f, birthYear: Number(f.birthYear), tabletsOnHand: Number(f.tabletsOnHand) });
+      const { weekendPause, ...rest } = f;
+      const r = await post('/patients', { ...rest, birthYear: Number(f.birthYear), tabletsOnHand: Number(f.tabletsOnHand), pauseWeekdays: weekendPause ? [0, 6] : [] });
       ctx.toast(`${r.ref} angelegt.`); onCreated(f.name, r.activationCode);
     } catch (e) { setErr((e as ApiError).message); }
   };
@@ -93,6 +94,7 @@ function NewPatient({ meta, onClose, onCreated, ctx }: { meta: Meta; onClose: ()
           <label>Dosierung<input value={f.doseSchema} onChange={set('doseSchema')} required pattern="\d(-\d){2,3}" /></label>
           <label>Tabletten vorrätig<input value={f.tabletsOnHand} onChange={set('tabletsOnHand')} inputMode="numeric" required /></label>
         </div>
+        <label className="check"><input type="checkbox" checked={f.weekendPause} onChange={(e) => setF({ ...f, weekendPause: e.target.checked })} /> Gemäss Plan am Wochenende ohne Medikament (Vorrat rechnet Sa/So nicht)</label>
         {err && <p className="err">{err}</p>}
         <button className="btn go center">Anlegen und Code erzeugen</button>
         <button type="button" className="linkbtn" onClick={onClose}>Abbrechen</button>

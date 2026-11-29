@@ -5,7 +5,7 @@ import { useEscape, useLoad, type Ctx } from '../App';
 type Order = {
   id: string; no: string; createdAt: string; months: 1 | 3; medication: string; dose: string;
   patient: { ref: string; name: string; birthYear: number; site: string; pharmacy: string; doctor: string };
-  supplyDays: number; lastControlAt: string | null; controlDue: boolean; daysSinceControl: number | null;
+  supplyDays: number; supplyUntil: string; supplyUncertainDays: number; lastControlAt: string | null; controlDue: boolean; daysSinceControl: number | null;
   lastRxAt: string | null; nextAppointment: string | null; checkin: Record<string, string>; checkinFlags: string[]; flags: string[]; canDecide: boolean;
 };
 
@@ -136,7 +136,7 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
         <div className="fleft">
           <div className="ftop"><span className="lbl">Nachbestellung</span><span className="of">{o.no} · {idx + 1} von {open.length}</span></div>
           <div><div className="fname">{o.patient.name}</div><div className="fmed">{o.medication}, {o.dose} · {o.months === 3 ? '3 Monate gewünscht' : '1 Monat'}</div></div>
-          <div className="urg"><span className={`days ${urg(o.supplyDays)}`}>{o.supplyDays}</span><small>Tage Vorrat<br />reicht bis {fmtShort(new Date(Date.now() + o.supplyDays * 864e5))}</small></div>
+          <div className="urg"><span className={`days ${urg(o.supplyDays)}`}>{o.supplyDays}</span><small>Tage Vorrat<br />reicht bis {o.supplyUncertainDays > 0 ? 'etwa ' : ''}{fmtShort(o.supplyUntil)}</small></div>
           {o.controlDue && <div className="alert">Letzte Kontrolle vor {o.daysSinceControl ?? '?'} Tagen. Vorschlag: Kontrolle verlangen, der Patient bucht direkt in der App.</div>}
           {o.flags.filter((f) => FLAG_TEXT[f]).map((f) => <div key={f} className={`alert ${f === 'TERMIN_GEBUCHT' ? '' : 'crit'}`}>{FLAG_TEXT[f]}{f === 'TERMIN_GEBUCHT' && o.nextAppointment ? ` Termin: ${fmtDT(o.nextAppointment)}.` : ''}</div>)}
           {o.months === 3 && <div className="hint">3-Monats-Menge braucht eine Begründung in der Krankengeschichte.</div>}

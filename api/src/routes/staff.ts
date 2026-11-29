@@ -11,6 +11,7 @@ import { HttpError, parse } from '../http.js';
 import { allow, COOKIE, loadSession, requireStaff, setSessionCookie, type Role, type StaffUser } from '../staffAuth.js';
 import { CHECKIN_OK, controlDue, daysSince, orderNo, supplyDays } from '../domain.js';
 import { OPEN_STATES, SHIPPING_STATES, transition } from '../orderState.js';
+import { supply } from '../supply.js';
 
 const actorOf = (req: FastifyRequest): Actor => ({ type: 'STAFF', id: req.staff!.id, label: `${req.staff!.display_name} (${roleLabel[req.staff!.role]})` });
 export const roleLabel: Record<Role, string> = { ARZT: 'Ärztin/Arzt', MPA: 'MPA', LEITUNG: 'Praxisleitung', ADMIN: 'Admin' };
@@ -204,7 +205,7 @@ export async function staffRoutes(app: FastifyInstance) {
       const u = req.staff!;
       const rows = await q(
         `select o.*, p.ref, p.name_enc, p.birth_year, p.last_control_at, p.doctor_id, s.name site, ph.name pharmacy, d.display_name doctor,
-                m.tablets_on_hand, m.tablets_per_day, m.counted_at,
+                m.tablets_on_hand, m.tablets_per_day, m.counted_at, m.pause_weekdays,
                 (select max(o2.shipped_at) from rx_order o2 where o2.patient_id = o.patient_id and o2.shipped_at is not null) last_rx_at,
                 (select min(a.starts_at) from appointment_slot a where a.patient_id = o.patient_id and a.starts_at > now()) next_appointment
            from rx_order o join patient p on p.id = o.patient_id join site s on s.id = p.site_id
@@ -215,7 +216,7 @@ export async function staffRoutes(app: FastifyInstance) {
         return {
           id: o.id, no: orderNo(o.no), createdAt: o.created_at, months: o.months, medication: o.medication_name, dose: o.dose_schema,
           patient: { ref: o.ref, name: name(o.name_enc), birthYear: o.birth_year, site: o.site, pharmacy: o.pharmacy, doctor: o.doctor },
-          supplyDays: supplyDays(o), supplyAtOrder: o.supply_days_at_order,
+          ...((s) => ({ supplyDays: s.days, supplyUntil: s.until, supplyUncertainDays: s.uncertaintyDays }))(supply(o)), supplyAtOrder: o.supply_days_at_order,
           lastControlAt: o.last_control_at, controlDue: controlDue(o.last_control_at), daysSinceControl: daysSince(o.last_control_at),
           lastRxAt: o.last_rx_at, nextAppointment: o.next_appointment,
           checkin, checkinFlags: Object.entries(checkin).filter(([, v]) => !CHECKIN_OK.has(String(v))).map(([k]) => k),
@@ -457,6 +458,8 @@ export async function staffRoutes(app: FastifyInstance) {
         name: z.string().trim().min(2).max(80), birthYear: z.number().int().min(1920).max(2020),
         siteId: z.string().uuid(), pharmacyId: z.string().uuid(), doctorId: z.string().uuid(),
         medication: z.string().trim().min(2).max(80), doseSchema: z.string().regex(/^\d(-\d){2,3}$/), tabletsOnHand: z.number().int().min(0).max(1000),
+        // Pausentage gemäss ärztlichem Plan (z. B. Wochenende ohne); 0 = Sonntag … 6 = Samstag.
+        pauseWeekdays: z.array(z.number().int().min(0).max(6)).max(6).optional(),
       }), req.body);
       if (req.staff!.site_ids && !req.staff!.site_ids.includes(b.siteId)) throw new HttpError(403, 'Nur am eigenen Standort', 'FORBIDDEN');
       const tpd = b.doseSchema.split('-').reduce((s, x) => s + Number(x), 0);
@@ -468,7 +471,7 @@ export async function staffRoutes(app: FastifyInstance) {
           `insert into patient (ref, name_enc, birth_year, site_id, pharmacy_id, doctor_id, last_control_at, activation_code_hash, activation_expires_at)
            values ($1,$2,$3,$4,$5,$6, now(), $7, now() + interval '14 days') returning id, ref`,
           [`P-${n}`, encrypt(b.name), b.birthYear, b.siteId, b.pharmacyId, b.doctorId, sha256(normCode(code))], c);
-        await c.query('insert into medication (patient_id, name, dose_schema, tablets_per_day, tablets_on_hand) values ($1,$2,$3,$4,$5)', [p.id, b.medication, b.doseSchema, tpd, b.tabletsOnHand]);
+        await c.query('insert into medication (patient_id, name, dose_schema, tablets_per_day, tablets_on_hand, pause_weekdays) values ($1,$2,$3,$4,$5,$6)', [p.id, b.medication, b.doseSchema, tpd, b.tabletsOnHand, [...new Set(b.pauseWeekdays ?? [])]]);
         await audit(c, actorOf(req), 'patient.created', 'patient', p.ref, {}, req.ip);
         return { id: p.id, ref: p.ref, activationCode: code };
       });

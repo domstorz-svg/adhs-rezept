@@ -33,6 +33,19 @@ test.describe('Patienten-App (Web-Vorschau)', () => {
     await expect(page.getByText(/0 Tage ohne Lücke/)).toHaveCount(0);
   });
 
+  test('Vorrat korrigieren mit Plus/Minus, ohne Tastatur', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!, { tablets: 20 });
+    await activateApp(page, p);
+    await page.getByRole('tab', { name: /Ich/ }).click();
+    await expect(page.getByText('Die App rechnet mit 20 Tabletten.')).toBeVisible();
+    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Eine Tablette weniger' }).click();
+    await expect(page.getByLabel('17 Tabletten')).toBeVisible();
+    await page.getByText('Speichern', { exact: true }).click();
+    await expect(page.getByText('Die App rechnet mit 17 Tabletten.')).toBeVisible();
+    await page.getByRole('tab', { name: /Heute/ }).click();
+    await expect(page.getByText(/17 Tabletten/)).toBeVisible();
+  });
+
   test('Sperren, falsche PIN zählt herunter, richtige entsperrt', async ({ page, baseURL }) => {
     const p = await freshPatient(baseURL!);
     await activateApp(page, p, '730514');

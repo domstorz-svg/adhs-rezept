@@ -125,6 +125,7 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 | PR | Inhalt | Stand |
 |---|---|---|
 | 1 | Bestellkern als Zustandsmaschine | fertig: 12 Zustände, Übergangstabelle in Code und Datenbank (Trigger), Ereignisse mit Person/Zeit/Grund, Hash-Protokoll, Verfall nach 48 h/30 Tagen, Zurückziehen durch Patient, Rezept-Strasse drucken → unterschreiben → versenden |
+| 2 | Vorrats-Engine | fertig: Einzeldosen und Pausentage, Schweizer Zeit inkl. Zeitumstellung, ehrliche Unsicherheit («etwa»), wöchentliche Mini-Frage mit Plus/Minus |
 
 ## Zusammenfassung Nachtarbeit (29./30.11.2026)
 

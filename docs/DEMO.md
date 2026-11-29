@@ -42,6 +42,15 @@ Der Code gilt nur einmal und 14 Tage. Nach 5 falschen Jahrgängen ist er ungült
 | <img src="screenshots/app-07-gesendet.png" width="240" alt="Gesendet"> | **«Gesendet. Fertig.»** Mehr muss die Patientin nicht tun. |
 | <img src="screenshots/app-08-status-aerztin.png" width="240" alt="Status Ärztin"> | Die Karte zeigt jetzt **«Praxis ist dran»**, die Status-Leiste (Gesendet → Ärztin → Unterwegs → Bereit) und wann gesendet wurde. |
 
+### Vorrat: «Stimmt es noch?»
+
+Die Vorrats-Engine rechnet jede Einzeldosis (z. B. 1-1-0 = morgens und mittags) und Pausentage (z. B. «am Wochenende ohne», beim Anlegen durch die MPA) in Schweizer Zeit. Wurde länger als 7 Tage nicht gezählt, steht «etwa» vor dem Datum und die App fragt einmal pro Woche nach. Mit `DEMO-ELENA` / `2001` ist das sofort sichtbar.
+
+| | |
+|---|---|
+| <img src="screenshots/app-04b-stimmt-es-noch.png" width="240" alt="Stimmt es noch?"> | **Ja** bestätigt den berechneten Bestand. **Korrigieren** öffnet Plus/Minus, ohne Tastatur. |
+| <img src="screenshots/app-04c-korrigieren.png" width="240" alt="Korrigieren mit Plus und Minus"> | Grosse Knöpfe, **Speichern**. Das Enddatum rechnet sich sofort neu. |
+
 ## 3. Ärztin: Freigeben im Fokus-Modus
 
 Im Cockpit als **Dr. med. A. Keller** (`keller@demo.example`) anmelden.

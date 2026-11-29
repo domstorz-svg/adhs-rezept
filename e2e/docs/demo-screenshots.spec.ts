@@ -139,6 +139,24 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await shot(app, 'app-13-ich');
   await appCtx.close();
 
+  // Wöchentliche Mini-Frage: Elena (Demo-Code) hat seit 8 Tagen nicht gezählt.
+  const elCtx = await browser.newContext({ ...phone, locale: 'de-CH', timezoneId: 'Europe/Zurich', reducedMotion: 'reduce' });
+  const el = await elCtx.newPage();
+  await el.goto('/app/');
+  await el.getByText("Los geht's").click();
+  await el.getByLabel('Aktivierungscode').fill('DEMO-ELENA');
+  await el.getByText('Weiter').click();
+  await el.getByLabel('Jahrgang').fill('2001');
+  await el.getByText('Weiter').click();
+  await typePin(el, '482913');
+  await el.waitForTimeout(300);
+  await typePin(el, '482913');
+  await expect(el.getByText(/Stimmt es noch\?/)).toBeVisible();
+  await shot(el, 'app-04b-stimmt-es-noch', true);
+  await el.getByText('Korrigieren', { exact: true }).click();
+  await shot(el, 'app-04c-korrigieren', true);
+  await elCtx.close();
+
   // 8) Praxisleitung und Admin
   const lead = await cockpit(browser, /Meier/);
   await expect(lead.getByRole('heading', { name: /Auswertung/ })).toBeVisible();

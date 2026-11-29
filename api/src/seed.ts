@@ -42,21 +42,23 @@ export async function seed() {
     await staff('admin@demo.example', 'IT-Admin', 'ADMIN');
 
     let ref = 1000;
-    const patient = async (o: { name: string; born: number; site: string; pharmacy: string; doctor: string; med: string; dose: string; supply: number; control: number; streak: number; code?: string }) => {
+    const patient = async (o: { name: string; born: number; site: string; pharmacy: string; doctor: string; med: string; dose: string; supply: number; control: number; streak: number; code?: string; pauses?: number[]; countedDaysAgo?: number }) => {
       const tpd = o.dose.split('-').reduce((s, x) => s + Number(x), 0);
       const p = (await q(
         `insert into patient (ref, name_enc, birth_year, site_id, pharmacy_id, doctor_id, last_control_at, supply_ok_since, activation_code_hash, activation_expires_at)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
         [`P-${++ref}`, encrypt(o.name), o.born, o.site, o.pharmacy, o.doctor, ago(o.control), ago(o.streak), o.code ? sha256(normCode(o.code)) : null, o.code ? new Date(Date.now() + 60 * DAY) : null], c))[0].id;
-      const m = (await q('insert into medication (patient_id, name, dose_schema, tablets_per_day, tablets_on_hand) values ($1,$2,$3,$4,$5) returning id', [p, o.med, o.dose, tpd, o.supply * tpd], c))[0].id;
+      // Zuletzt gezählt vor countedDaysAgo Tagen: Bestand so, dass heute «supply» Tage übrig sind.
+      const ago_ = o.countedDaysAgo ?? 0;
+      const m = (await q('insert into medication (patient_id, name, dose_schema, tablets_per_day, tablets_on_hand, pause_weekdays, counted_at) values ($1,$2,$3,$4,$5,$6,$7) returning id', [p, o.med, o.dose, tpd, (o.supply + ago_) * tpd, o.pauses ?? [], ago(ago_)], c))[0].id;
       return { p, m, med: o.med, dose: o.dose };
     };
     const luca = await patient({ name: 'Luca M.', born: 1991, site: A, pharmacy: see, doctor: keller, med: 'Methylphenidat ret. 36 mg', dose: '1-0-0', supply: 9, control: 74, streak: 214, code: DEMO_CODES.luca });
     const nina = await patient({ name: 'Nina R.', born: 1987, site: A, pharmacy: bahnhof, doctor: keller, med: 'Lisdexamfetamin 50 mg', dose: '1-0-0', supply: 3, control: 41, streak: 120 });
     const jonas = await patient({ name: 'Jonas B.', born: 1999, site: B, pharmacy: dorf, doctor: keller, med: 'Methylphenidat 10 mg', dose: '1-1-0', supply: 6, control: 196, streak: 60 });
     const sara = await patient({ name: 'Sara K.', born: 1979, site: C, pharmacy: seestr, doctor: keller, med: 'Methylphenidat ret. 54 mg', dose: '1-0-0', supply: 12, control: 28, streak: 400 });
-    const marc = await patient({ name: 'Marc T.', born: 1994, site: A, pharmacy: see, doctor: keller, med: 'Lisdexamfetamin 30 mg', dose: '1-0-0', supply: 5, control: 88, streak: 95 });
-    const elena = await patient({ name: 'Elena F.', born: 2001, site: B, pharmacy: rot, doctor: huber, med: 'Methylphenidat ret. 27 mg', dose: '1-0-0', supply: 20, control: 205, streak: 30, code: DEMO_CODES.elena });
+    const marc = await patient({ name: 'Marc T.', born: 1994, site: A, pharmacy: see, doctor: keller, med: 'Lisdexamfetamin 30 mg', dose: '1-0-0', supply: 5, control: 88, streak: 95, pauses: [0, 6] }); // Wochenende ohne
+    const elena = await patient({ name: 'Elena F.', born: 2001, site: B, pharmacy: rot, doctor: huber, med: 'Methylphenidat ret. 27 mg', dose: '1-0-0', supply: 20, control: 205, streak: 30, code: DEMO_CODES.elena, countedDaysAgo: 8 }); // zeigt «Stimmt es noch?»
 
     const order = async (x: { no: number; pt: any; at: number; status: State; checkin: object; months: number; supplyAt: number; decided?: number; form?: string; shipped?: number; ready?: number; picked?: number; flags?: string[] }) => {
       await c.query(

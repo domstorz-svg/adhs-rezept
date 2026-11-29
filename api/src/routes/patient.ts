@@ -9,6 +9,7 @@ import { HttpError, parse } from '../http.js';
 import { requirePatient } from '../patientAuth.js';
 import { CHECKIN, CONTROL_INTERVAL_DAYS, DAY, EARLY_ORDER_DAYS, REMIND_AT_DAYS, controlDue, orderNo, supplyDays, tabletsLeft } from '../domain.js';
 import { OPEN_STATES, events, logEvent, transition } from '../orderState.js';
+import { supply } from '../supply.js';
 import { normCode } from './staff.js';
 
 const pinSchema = z.string().regex(/^\d{6}$/, 'PIN muss 6 Ziffern haben');
@@ -120,19 +121,22 @@ export async function patientRoutes(app: FastifyInstance) {
     r.get('/api/patient/home', async (req) => {
       const pid = req.patient!.patient_id;
       const p = await one(
-        `select p.*, ph.name pharmacy, d.display_name doctor, m.id med_id, m.name med, m.dose_schema, m.tablets_per_day, m.tablets_on_hand, m.counted_at
+        `select p.*, ph.name pharmacy, d.display_name doctor, m.id med_id, m.name med, m.dose_schema, m.tablets_per_day, m.tablets_on_hand, m.counted_at, m.pause_weekdays
            from patient p join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = p.doctor_id join medication m on m.patient_id = p.id
           where p.id = $1`, [pid]);
       const o = await one('select * from rx_order where patient_id = $1 order by created_at desc limit 1', [pid]);
       const appt = await one('select starts_at, minutes, kind from appointment_slot where patient_id = $1 and starts_at > now() order by starts_at limit 1', [pid]);
       const [msgs] = await q('select count(*)::int n, count(*) filter (where not from_patient and read_at is null)::int unread from message where patient_id = $1', [pid]);
       const rem = await one('select remind_at from reminder where patient_id = $1 and not done and remind_at > now() order by remind_at limit 1', [pid]);
-      const days = supplyDays(p);
+      const sup = supply(p);
+      const days = sup.days;
       const fullName = decrypt(p.name_enc);
       return {
         firstName: fullName.split(' ')[0],
-        medication: { name: p.med, dose: p.dose_schema, tabletsPerDay: p.tablets_per_day, tabletsLeft: tabletsLeft(p) },
-        supplyDays: days, supplyUntil: new Date(Date.now() + days * DAY).toISOString(), remindAtDays: REMIND_AT_DAYS,
+        medication: { name: p.med, dose: p.dose_schema, tabletsPerDay: p.tablets_per_day, tabletsLeft: sup.tabletsLeft, pauseWeekdays: p.pause_weekdays },
+        supplyDays: days, supplyUntil: sup.until, supplyUncertainDays: sup.uncertaintyDays, remindAtDays: REMIND_AT_DAYS,
+        // Wöchentliche Mini-Frage «Stimmt es noch?» (G2: nichts merken, nur bestätigen).
+        supplyCheck: { due: sup.checkDue, tablets: sup.tabletsLeft },
         pharmacy: p.pharmacy, doctor: p.doctor,
         streakDays: Math.floor((Date.now() - new Date(p.supply_ok_since).getTime()) / DAY),
         controlDueBy: p.last_control_at ? new Date(new Date(p.last_control_at).getTime() + CONTROL_INTERVAL_DAYS * DAY).toISOString() : null,
@@ -144,6 +148,17 @@ export async function patientRoutes(app: FastifyInstance) {
         messages: msgs.n, unreadMessages: msgs.unread,
         reminder: rem?.remind_at ?? null,
       };
+    });
+
+    // «Stimmt es noch?» → «Ja»: der berechnete Bestand gilt als gezählt.
+    r.post('/api/patient/supply/confirm', async (req) => {
+      return tx(async (c) => {
+        const m = await one('select * from medication where patient_id = $1 for update', [req.patient!.patient_id], c);
+        const left = supply(m).tabletsLeft;
+        await c.query('update medication set tablets_on_hand = $2, counted_at = now() where id = $1', [m.id, left]);
+        await audit(c, await actorOf(req), 'supply.confirmed', 'patient', req.patient!.ref, { tabletsLeft: left }, req.ip);
+        return { ok: true, tabletsLeft: left };
+      });
     });
 
     r.post('/api/patient/supply', async (req) => {
@@ -184,7 +199,7 @@ export async function patientRoutes(app: FastifyInstance) {
     r.post('/api/patient/orders/current/pickup', async (req) => {
       const pid = req.patient!.patient_id;
       return tx(async (c) => {
-        const o = await one(`select o.*, m.tablets_per_day, m.tablets_on_hand, m.counted_at from rx_order o join medication m on m.id = o.medication_id where o.patient_id = $1 and o.status = 'EINGETROFFEN' for update of o`, [pid], c);
+        const o = await one(`select o.*, m.tablets_per_day, m.tablets_on_hand, m.counted_at, m.pause_weekdays from rx_order o join medication m on m.id = o.medication_id where o.patient_id = $1 and o.status = 'EINGETROFFEN' for update of o`, [pid], c);
         if (!o) throw new HttpError(409, 'Nichts zum Abholen');
         const left = tabletsLeft(o);
         const added = Math.ceil(o.approved_months * 30 * o.tablets_per_day);

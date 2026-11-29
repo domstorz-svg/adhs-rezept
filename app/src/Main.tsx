@@ -75,7 +75,8 @@ function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; r
     card = (
       <Card>
         <Whose you={low} label={low ? 'Du bist dran' : 'Alles im Lot'} />
-        <Big>Dein Vorrat reicht bis <Text style={{ color: C.forest3 }}>{fmtShort(home.supplyUntil)}</Text></Big>
+        {/* G3: Datum mit Wochentag; «etwa», wenn länger nicht gezählt (ehrliche Unsicherheit). */}
+        <Big>Dein Vorrat reicht bis <Text style={{ color: C.forest3 }}>{home.supplyUncertainDays > 0 ? 'etwa ' : ''}{fmtShort(home.supplyUntil)}</Text></Big>
         <Pills days={home.supplyDays} low={low} />
         <View style={m.cap}><T style={m.capText}>{home.supplyDays} Tage · {home.medication.tabletsLeft} Tabletten</T><T style={m.capText}>{home.medication.name.split(' ')[0]}</T></View>
         {low && <Cta label="Nachbestellen" hint={`${Q.length} kurze Fragen`} onPress={onStart} />}
@@ -130,6 +131,7 @@ function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; r
         {home.streakDays > 0 && <View style={m.streak}><View style={m.streakDot} /><T style={{ color: '#fff', fontSize: 14 }}>{home.streakDays} {home.streakDays === 1 ? 'Tag' : 'Tage'} ohne Lücke</T></View>}
       </View>
       {card}
+      {home.supplyCheck.due && (!o || ['ABGEGEBEN', 'ABGELEHNT', 'ZURUECKGEZOGEN', 'VERFALLEN'].includes(o.status)) && <SupplyCheck home={home} reload={reload} toast={toast} />}
       <Pressable style={m.mini} onPress={() => go('termine')} accessibilityRole="button">
         <View><T style={{ color: '#fff' }}>Nächste Kontrolle</T><T style={m.miniSub}>{home.nextAppointment ? `Gebucht: ${fmtSlot(home.nextAppointment.at)}` : home.controlDueBy ? `${home.controlDue ? 'fällig seit' : 'fällig bis'} ${fmtDate(home.controlDueBy)}` : 'Termin buchen'}</T></View>
         <Text style={m.arrow}>›</Text>
@@ -139,6 +141,42 @@ function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; r
         <Text style={m.arrow}>›</Text>
       </Pressable>
       <Text style={m.demo}>Demo · erfundene Beispieldaten</Text>
+    </View>
+  );
+}
+
+/** Wöchentliche Mini-Frage: «Stimmt es noch?» – Ja oder mit Plus/Minus korrigieren, ohne Tastatur (G2, G11). */
+export function SupplyCheck({ home, reload, toast }: { home: Home; reload: () => void; toast: (t: string) => void }) {
+  const [count, setCount] = useState<number | null>(null);
+  const shown = count ?? home.supplyCheck.tablets;
+  const confirm = async () => { try { await api('/supply/confirm', {}); toast('Danke. Vorrat bestätigt.'); reload(); } catch (e) { toast((e as ApiError).message); } };
+  const save = async () => { try { await api('/supply', { tabletsLeft: shown }); toast('Danke. Vorrat aktualisiert.'); setCount(null); reload(); } catch (e) { toast((e as ApiError).message); } };
+  return (
+    <Card>
+      <T style={m.lbl}>Kurz nachzählen</T>
+      <Text accessibilityRole="header" style={[m.q, { color: C.ink, fontSize: 24, lineHeight: 28 }]}>Stimmt es noch? {count === null ? `${home.supplyCheck.tablets} Tabletten` : ''}</Text>
+      {count === null ? (
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <View style={{ flex: 1 }}><Cta label="Ja" onPress={confirm} /></View>
+          <View style={{ flex: 1 }}><Cta sun label="Korrigieren" onPress={() => setCount(home.supplyCheck.tablets)} /></View>
+        </View>
+      ) : (
+        <>
+          <Stepper value={shown} onChange={setCount} />
+          <Cta label="Speichern" hint={`${shown} Tabletten`} onPress={save} />
+        </>
+      )}
+    </Card>
+  );
+}
+
+/** Grosse Plus/Minus-Knöpfe (≥ 48 px), keine Tastatur nötig. */
+export function Stepper({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, justifyContent: 'center' }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Eine Tablette weniger" onPress={() => onChange(Math.max(0, value - 1))} style={m.stepBtn}><Text style={m.stepBtnTxt}>−</Text></Pressable>
+      <Text accessibilityLabel={`${value} Tabletten`} style={[m.q, { color: C.ink, minWidth: 72, textAlign: 'center' }]}>{value}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Eine Tablette mehr" onPress={() => onChange(Math.min(1000, value + 1))} style={m.stepBtn}><Text style={m.stepBtnTxt}>+</Text></Pressable>
     </View>
   );
 }
@@ -310,16 +348,12 @@ function Profil({ home, reload, onLogout, toast }: { home: Home; reload: () => v
       <Card>
         <T style={m.lbl}>Mein Medikament</T>
         <Big>{home.medication.name}</Big>
-        <T style={m.hint}>{home.medication.dose} · Ärztin: {home.doctor} · Apotheke: {home.pharmacy}</T>
+        <T style={m.hint}>{home.medication.dose}{home.medication.pauseWeekdays.length ? ` · Pause: ${home.medication.pauseWeekdays.map((d) => ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d]).join(', ')}` : ''} · Ärztin: {home.doctor} · Apotheke: {home.pharmacy}</T>
       </Card>
       <Card>
         <T style={m.lbl}>Vorrat stimmt nicht?</T>
         <T style={m.hint}>Zähl kurz nach. Die App rechnet mit {home.medication.tabletsLeft} Tabletten.</T>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <Chip label="−" onPress={() => setCount(Math.max(0, (count ?? home.medication.tabletsLeft) - 1))} />
-          <Text style={[m.q, { color: C.ink, minWidth: 60, textAlign: 'center' }]}>{count ?? home.medication.tabletsLeft}</Text>
-          <Chip label="+" onPress={() => setCount((count ?? home.medication.tabletsLeft) + 1)} />
-        </View>
+        <Stepper value={count ?? home.medication.tabletsLeft} onChange={setCount} />
         {count !== null && <Cta label="Speichern" onPress={saveCount} />}
       </Card>
       <Card>
@@ -362,5 +396,7 @@ const m = StyleSheet.create({
   lbl: { fontFamily: F.textSemi, fontSize: 14, color: C.muted, letterSpacing: 0.3 },
   compose: { gap: 10 },
   composeInput: { borderWidth: 1, borderColor: C.lineD, borderRadius: 18, padding: 14, color: '#fff', fontFamily: F.text, fontSize: 16, minHeight: 80, textAlignVertical: 'top' },
+  stepBtn: { width: 56, height: 56, borderRadius: 28, borderWidth: 1, borderColor: C.line, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  stepBtnTxt: { fontFamily: F.textSemi, fontSize: 28, color: C.ink, marginTop: -2 },
   msg: { borderWidth: 1, borderColor: C.lineD, borderRadius: 18, padding: 14, gap: 6 },
 });

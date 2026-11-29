@@ -1,3 +1,6 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, request, type APIRequestContext, type Page } from '@playwright/test';
 
 export const PASSWORD = 'Demo-Praxis-2026';
@@ -64,8 +67,23 @@ export async function freshPatient(baseURL: string, opts: { tablets?: number } =
   return { id: p.id, ref: p.ref, name, birthYear, code: p.activationCode };
 }
 
+// Die API erlaubt 5 Aktivierungen pro Minute und IP (Schutz vor Raten). Die Tests halten sich daran.
+// Projekte laufen in eigenen Prozessen, darum liegen die Zeitpunkte in einer Datei (wird pro Lauf mit test-results geleert).
+const SLOT_FILE = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-results', '.activations.json');
+export async function activationSlot() {
+  let list: number[] = [];
+  try { list = JSON.parse(readFileSync(SLOT_FILE, 'utf8')); } catch { /* erster Aufruf */ }
+  const now = Date.now();
+  list = list.filter((t) => now - t < 61_000);
+  if (list.length >= 4) { await sleep(61_000 - (now - list[0])); list = list.slice(1); }
+  list.push(Date.now());
+  mkdirSync(dirname(SLOT_FILE), { recursive: true });
+  writeFileSync(SLOT_FILE, JSON.stringify(list));
+}
+
 /** App aktivieren: Code → Jahrgang → PIN → PIN wiederholen. */
 export async function activateApp(page: Page, p: FreshPatient, pin = '482913') {
+  await activationSlot();
   await page.goto('/app/');
   await page.getByText("Los geht's").click();
   await page.getByLabel('Aktivierungscode').fill(p.code);
