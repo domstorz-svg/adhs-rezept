@@ -1,0 +1,43 @@
+# Lokale Demo-Vorschau mit erfundenen Daten. Start: docker compose up --build
+# Cockpit: http://localhost:8080   Patienten-App (Web): http://localhost:8080/app/
+# Demo-Daten zurücksetzen: docker compose down -v && docker compose up
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: adhs
+      POSTGRES_PASSWORD: adhs_dev
+      POSTGRES_DB: adhs
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U adhs -d adhs"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    # Kein Port nach aussen: nur die API spricht mit der Datenbank.
+
+  web:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://adhs:adhs_dev@db:5432/adhs
+      # NUR für die lokale Demo. Für jedes Hosting einen eigenen Schlüssel setzen: openssl rand -base64 32
+      DATA_KEY: ${DATA_KEY:-BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=}
+      DEMO_MODE: "true"
+      DEMO_SEED: if-empty
+      SECURE_COOKIES: "false"
+      TRUST_PROXY: "false"
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+volumes:
+  dbdata:

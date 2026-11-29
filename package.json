@@ -3,11 +3,17 @@
   "private": true,
   "version": "0.1.0",
   "description": "Demo/MVP: Nachbestellung von ADHS-Medikamenten – Patienten-App, Praxis-Cockpit, API. Nur Beispieldaten.",
-  "workspaces": ["api", "cockpit"],
+  "workspaces": [
+    "api",
+    "cockpit"
+  ],
   "scripts": {
     "dev:api": "npm run dev -w api",
     "dev:cockpit": "npm run dev -w cockpit",
     "build": "npm run build -w api && npm run build -w cockpit",
-    "test": "npm test -w api"
+    "test": "npm test -w api",
+    "demo": "docker compose up --build -d && echo 'Cockpit: http://localhost:8080  App: http://localhost:8080/app/'",
+    "demo:reset": "docker compose down -v && docker compose up -d",
+    "demo:stop": "docker compose down"
   }
 }

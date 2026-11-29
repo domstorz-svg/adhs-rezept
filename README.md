@@ -7,7 +7,22 @@ Nachbestellung von ADHS-Medikamenten ohne Mail: **Patienten-App** (Expo, iOS/And
 
 Spezifikation: Konzept-Dokument und klickbarer Prototyp (Links im Projekt).
 
-## Schnellstart (lokal)
+## Vorschau mit Docker (ein Befehl)
+
+Voraussetzung: Docker mit Compose (Docker Desktop, OrbStack oder `colima start`).
+
+```bash
+docker compose up --build      # oder: npm run demo
+```
+
+- Praxis-Cockpit: <http://localhost:8080>
+- Patienten-App (Web-Vorschau, am besten in schmalem Fenster / Handy-Ansicht der DevTools): <http://localhost:8080/app/>
+- Demo-Daten zurücksetzen: `npm run demo:reset` (löscht das DB-Volume, lädt beim Start neu)
+- Stoppen: `npm run demo:stop`
+
+Beim ersten Start werden Migrationen angewendet und Demo-Daten geladen (`DEMO_SEED=if-empty`); danach bleiben Änderungen erhalten. Der Port ist nur auf `127.0.0.1` offen, die Datenbank gar nicht. Der `DATA_KEY` in `docker-compose.yml` ist ein öffentlicher Demo-Schlüssel – für jedes Hosting eigenen setzen.
+
+## Schnellstart (lokal, ohne Docker)
 
 Voraussetzungen: Node 22, Postgres 16.
 
@@ -65,13 +80,13 @@ Stand 29.11.2026:
 
 - [x] API komplett für den Kernablauf: Aktivieren → Bestellen mit Check-in → Freigeben/Kontrolle/Ablehnen → Drucken/Versenden (Formular-Nr.) → Apotheke «bereit» (simuliert) → Abholen. Dazu Termine, Nachrichten, Erinnerungen, Verwaltung, Auswertung, BtM-Übersicht, Protokoll. `npm test -w api` grün.
 - [x] Cockpit: alle Bereiche gebaut und gegen die API geprüft (Login mit 2FA, Fokus-Modus mit Tasten F/K/→).
+- [x] Docker: `docker compose up --build` startet Postgres + API mit Cockpit und App-Web (Multi-Stage, read-only Container, ohne Root).
 - [x] Patienten-App: Aktivierung, PIN/Face ID, Heute-Karte mit Tablettenreihe, «Du bist dran / Praxis ist dran», 4-Fragen-Bestellung, Status-Leiste, Termine, Nachrichten, Vorrat korrigieren, Geräte abmelden. Webvorschau unter `/app/` getestet.
 
 Nächste Schritte:
 
-1. **Docker**: `Dockerfile` (API baut Cockpit + App-Web mit) und `docker-compose.yml` mit Postgres, damit die Demo mit einem Befehl läuft.
-2. **Hosting für Testpersonen**: Schweizer Anbieter (z. B. Infomaniak, Exoscale), HTTPS, `SECURE_COOKIES=true`, `TRUST_PROXY=true`, eigener `DATA_KEY`.
-3. **Push-Mitteilungen** ohne Inhalt (Expo Notifications) statt Abfragen alle 8 s; Erinnerungen (`reminder`) per Job verschicken.
-4. **E2E-Tests** für Cockpit und App (Playwright), CI auf GitHub Actions.
-5. Sicherheit vor Pilot: Key-Rotation, Trennung Identitäts-/Gesundheitsdatenbank, Passkeys, externer Pentest, DSFA.
-6. Zeitzone: Erinnerungen rechnen fest mit UTC+1 (`api/src/routes/patient.ts`), auf Europe/Zurich umstellen.
+1. **Hosting für Testpersonen**: Schweizer Anbieter (z. B. Infomaniak, Exoscale), HTTPS, `SECURE_COOKIES=true`, `TRUST_PROXY=true`, eigener `DATA_KEY`.
+2. **Push-Mitteilungen** ohne Inhalt (Expo Notifications) statt Abfragen alle 8 s; Erinnerungen (`reminder`) per Job verschicken.
+3. **E2E-Tests** für Cockpit und App (Playwright), CI auf GitHub Actions.
+4. Sicherheit vor Pilot: Key-Rotation, Trennung Identitäts-/Gesundheitsdatenbank, Passkeys, externer Pentest, DSFA.
+5. Zeitzone: Erinnerungen rechnen fest mit UTC+1 (`api/src/routes/patient.ts`), auf Europe/Zurich umstellen.

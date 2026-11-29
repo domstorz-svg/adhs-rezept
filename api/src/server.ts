@@ -28,6 +28,8 @@ export async function buildApp() {
         connectSrc: ["'self'"],
         frameAncestors: ["'none'"],
         objectSrc: ["'none'"],
+        // Nur hinter HTTPS erzwingen; sonst bricht die lokale HTTP-Vorschau.
+        upgradeInsecureRequests: config.secureCookies ? [] : null,
       },
     },
     hsts: { maxAge: 31536000, includeSubDomains: true },
