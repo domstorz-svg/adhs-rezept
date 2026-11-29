@@ -20,7 +20,8 @@ export const config = {
   staffIdleMinutes: 15,
   staffMaxHours: 12,
   patientIdleMinutes: 30,
-  maxLoginFailures: 5,
+  maxLoginFailures: 5, // pro E-Mail und IP
+  maxLoginFailuresGlobal: 50, // pro E-Mail, alle IPs; sperrt nur IPs ohne frühere erfolgreiche Anmeldung
   lockMinutes: 15,
   maxPinFailures: 5,
 };

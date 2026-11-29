@@ -112,8 +112,10 @@ test('ganzer Ablauf', async () => {
   assert.equal(r.statusCode, 401);
 });
 
-test('Sperre nach 5 falschen Passwörtern', async () => {
-  for (let i = 0; i < 5; i++) await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email: 'admin@demo.example', password: 'falsch' }, remoteAddress: `10.0.0.${i}` });
-  const r = await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email: 'admin@demo.example', password: DEMO_PASSWORD }, remoteAddress: '10.0.1.1' });
-  assert.equal(r.statusCode, 423);
+test('Sperre nach 5 falschen Passwörtern gilt für diese IP, nicht für andere', async () => {
+  for (let i = 0; i < 5; i++) await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email: 'admin@demo.example', password: 'falsch' }, remoteAddress: '10.0.0.1' });
+  let r = await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email: 'admin@demo.example', password: DEMO_PASSWORD }, remoteAddress: '10.0.0.1' });
+  assert.equal(r.statusCode, 423, 'gesperrte IP kommt auch mit richtigem Passwort nicht rein');
+  r = await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email: 'admin@demo.example', password: DEMO_PASSWORD }, remoteAddress: '10.0.1.1' });
+  assert.equal(r.statusCode, 200, 'andere IP (z. B. Praxis) ist nicht ausgesperrt');
 });

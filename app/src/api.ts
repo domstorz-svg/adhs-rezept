@@ -17,7 +17,7 @@ export async function api<T = any>(path: string, body?: unknown, auth = true): P
   try {
     res = await fetch(`${BASE}/api/patient${path}`, {
       method: body !== undefined ? 'POST' : 'GET',
-      headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(auth && token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: { 'x-requested-with': 'app', ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(auth && token ? { authorization: `Bearer ${token}` } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {

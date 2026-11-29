@@ -19,9 +19,8 @@ let ipN = 0;
 const freshIp = () => `10.9.${Math.floor(++ipN / 250)}.${ipN % 250}`; // eigene IP je Anmeldung, damit Rate-Limits nicht stören
 
 /** Login mit Passwort + 2FA. Setzt den Replay-Zähler zurück, damit Tests sich mehrfach anmelden können. */
-async function login(email: string): Promise<string> {
+async function login(email: string, remoteAddress = freshIp()): Promise<string> {
   await pool.query('update staff_user set totp_last_counter = null where email = $1', [email]);
-  const remoteAddress = freshIp();
   let r = await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email, password: DEMO_PASSWORD }, remoteAddress });
   assert.equal(r.statusCode, 200, r.body);
   const cookie = cookieOf(r);
@@ -314,5 +313,136 @@ describe('HTTP-Härtung und Konfiguration', () => {
     assert.equal(resolveDemoMode({ NODE_ENV: 'production', DEMO_MODE: 'ja' }), false);
     assert.equal(resolveDemoMode({}), true);
     assert.equal(resolveDemoMode({ DEMO_MODE: 'false' }), false);
+  });
+});
+
+describe('Anmelde-Sperre ohne Konto-Ausspähung', () => {
+  const fail = (email: string, ip: string) => app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email, password: 'falsch-falsch' }, remoteAddress: ip });
+
+  test('unbekannte und echte E-Mail verhalten sich gleich', async () => {
+    const real = [], fake = [];
+    for (let i = 0; i < 6; i++) real.push(await fail('graf@demo.example', '10.50.0.1'));
+    for (let i = 0; i < 6; i++) fake.push(await fail('gibtsnicht@demo.example', '10.50.0.2'));
+    assert.deepEqual(real.map((r) => r.statusCode), fake.map((r) => r.statusCode));
+    assert.equal(real[5].statusCode, 423);
+    assert.equal(real[5].body, fake[5].body, 'gleiche Meldung');
+    assert.equal(real[0].body, fake[0].body);
+  });
+
+  test('verteiltes Raten: globale Schwelle sperrt fremde IPs, nicht die bekannte Praxis-IP', async () => {
+    const email = 'rossi@demo.example';
+    const praxis = '10.60.0.1';
+    await login(email, praxis); // frühere erfolgreiche Anmeldung von hier
+    for (let i = 0; i < 50; i++) await fail(email, `10.61.${Math.floor(i / 200)}.${i % 200}`);
+    const fremd = await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email, password: DEMO_PASSWORD }, remoteAddress: '10.62.0.1' });
+    assert.equal(fremd.statusCode, 423, 'unbekannte IP gesperrt');
+    const bekannt = await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email, password: DEMO_PASSWORD }, remoteAddress: praxis });
+    assert.equal(bekannt.statusCode, 200, 'Praxis-IP kann weiterarbeiten');
+  });
+
+  test('Admin sieht gesperrte Konten', async () => {
+    const users = (await get('/api/staff/users', await login('admin@demo.example'))).json();
+    assert.ok(users.find((u: any) => u.email === 'rossi@demo.example').locked_until, 'global gesperrt wird angezeigt');
+  });
+});
+
+describe('Web-Vorschau: Geräte-Geheimnis nur als HttpOnly-Cookie', () => {
+  let p: { id: string; code: string; birthYear: number };
+  before(async () => {
+    const mpa = await login('brunner@demo.example');
+    const pt = await one(`select id, birth_year from patient where ref = 'P-1002'`);
+    const r = await app.inject({ method: 'POST', url: `/api/staff/patients/${pt.id}/activation-code`, headers: { cookie: mpa, ...H } });
+    p = { id: pt.id, code: r.json().activationCode, birthYear: pt.birth_year };
+  });
+
+  test('Aktivierung mit webCookie gibt kein Geheimnis an JavaScript heraus, Entsperren klappt per Cookie', async () => {
+    const a = await app.inject({ method: 'POST', url: '/api/patient/activate', payload: { code: p.code, birthYear: p.birthYear, deviceName: 'Web', pin: '482913', webCookie: true }, remoteAddress: freshIp() });
+    assert.equal(a.statusCode, 200, a.body);
+    assert.equal(a.json().deviceSecret, undefined);
+    const sc = String(a.headers['set-cookie']);
+    assert.match(sc, /^pdev=/);
+    assert.match(sc, /HttpOnly/i);
+    assert.match(sc, /SameSite=Strict/i);
+    assert.match(sc, /Path=\/api\/patient/);
+    const cookie = sc.split(';')[0];
+    const { deviceId } = a.json();
+
+    let r = await app.inject({ method: 'POST', url: '/api/patient/unlock', headers: { cookie }, payload: { deviceId, pin: '482913' }, remoteAddress: freshIp() });
+    assert.equal(r.statusCode, 403, 'ohne eigenen Header kein Entsperren per Cookie');
+    r = await app.inject({ method: 'POST', url: '/api/patient/unlock', headers: { cookie, 'x-requested-with': 'app' }, payload: { deviceId, pin: '482913' }, remoteAddress: freshIp() });
+    assert.equal(r.statusCode, 200, r.body);
+    const other = await one(`select id from patient_device where id <> $1 limit 1`, [deviceId]);
+    r = await app.inject({ method: 'POST', url: '/api/patient/unlock', headers: { cookie, 'x-requested-with': 'app' }, payload: { deviceId: other.id, pin: '482913' }, remoteAddress: freshIp() });
+    assert.equal(r.statusCode, 401, 'Cookie gilt nur für sein eigenes Gerät');
+    r = await app.inject({ method: 'POST', url: '/api/patient/unlock', headers: { 'x-requested-with': 'app' }, payload: { deviceId, pin: '482913' }, remoteAddress: freshIp() });
+    assert.equal(r.statusCode, 401, 'ohne Cookie und ohne Geheimnis kein Entsperren');
+  });
+
+  test('Gerät vergessen löscht das Cookie', async () => {
+    const r = await app.inject({ method: 'POST', url: '/api/patient/forget-device' });
+    assert.match(String(r.headers['set-cookie']), /pdev=;.*(Expires=Thu, 01 Jan 1970|Max-Age=0)/i);
+  });
+});
+
+describe('Sichtbarkeit nach Standort', () => {
+  // Seed: Standort A = Luca, Nina, Marc (Keller); B = Jonas (Keller), Elena (Huber); C = Sara (Keller).
+  const names = (rows: any[], key = 'name') => new Set(rows.map((r) => (key === 'patient' ? r.patient.name : r[key])));
+
+  test('MPA sieht nur Patienten ihres Standorts', async () => {
+    const a = await login('brunner@demo.example');
+    const pts = names((await get('/api/staff/patients', a)).json());
+    assert.ok(pts.has('Luca M.') && pts.has('Nina R.'));
+    assert.ok(!pts.has('Jonas B.') && !pts.has('Sara K.') && !pts.has('Elena F.'), [...pts].join(', '));
+    const open = (await get('/api/staff/orders/open', a)).json();
+    assert.ok(open.every((o: any) => o.patient.site === 'Standort A'));
+    const ship = (await get('/api/staff/shipping', a)).json();
+    assert.ok(!names(ship, 'patient').has('Sara K.'), 'Versand von Standort C nicht sichtbar');
+  });
+
+  test('MPA an Standort C sieht und versendet Saras freigegebene Bestellung', async () => {
+    const c = await login('graf@demo.example');
+    const ship = (await get('/api/staff/shipping', c)).json();
+    assert.ok(names(ship, 'patient').has('Sara K.'));
+  });
+
+  test('fremder Standort: Einzelzugriffe liefern 404', async () => {
+    const a = await login('brunner@demo.example');
+    const elena = await one(`select id from patient where ref = 'P-1006'`);
+    assert.equal((await get(`/api/staff/messages/${elena.id}`, a)).statusCode, 404);
+    for (const path of ['invite', 'activation-code', 'revoke-devices']) {
+      const r = await app.inject({ method: 'POST', url: `/api/staff/patients/${elena.id}/${path}`, headers: { cookie: a, ...H } });
+      assert.equal(r.statusCode, 404, path);
+    }
+    const r = await app.inject({ method: 'POST', url: `/api/staff/messages/${elena.id}`, headers: { cookie: a, ...H }, payload: { body: 'Hallo' } });
+    assert.equal(r.statusCode, 404);
+    const sara = await one(`select o.id from rx_order o join patient p on p.id = o.patient_id where p.ref = 'P-1004' and o.status = 'FREIGEGEBEN'`);
+    if (sara) {
+      assert.equal((await get(`/api/staff/orders/${sara.id}/print`, a)).statusCode, 404);
+      const s = await app.inject({ method: 'POST', url: `/api/staff/orders/${sara.id}/ship`, headers: { cookie: a, ...H }, payload: { formNo: 'ZH 1234 5678' } });
+      assert.equal(s.statusCode, 404);
+    }
+  });
+
+  test('MPA legt Patienten nur am eigenen Standort an', async () => {
+    const a = await login('brunner@demo.example');
+    const meta = (await get('/api/staff/meta', a)).json();
+    assert.equal(meta.sites.length, 1);
+    const other = await one(`select id from site where name = 'Standort B'`);
+    const r = await app.inject({ method: 'POST', url: '/api/staff/patients', headers: { cookie: a, ...H }, payload: { name: 'Test X.', birthYear: 1990, siteId: other.id, pharmacyId: (await one('select id from pharmacy limit 1')).id, doctorId: (await one(`select id from staff_user where role = 'ARZT' limit 1`)).id, medication: 'Methylphenidat 10 mg', doseSchema: '1-0-0', tabletsOnHand: 10 } });
+    assert.equal(r.statusCode, 403);
+  });
+
+  test('Ärztin sieht eigene Patienten an allen Standorten, fremde nur am eigenen', async () => {
+    const k = await login('keller@demo.example'); // Standort A
+    const recall = names((await get('/api/staff/recall', k)).json());
+    assert.ok(recall.has('Sara K.') && recall.has('Jonas B.'), 'eigene Patienten an C und B');
+    assert.ok(!recall.has('Elena F.'));
+    const msgs = names((await get('/api/staff/messages', k)).json());
+    assert.ok(!msgs.has('Elena F.'), 'Huber-Patientin an Standort B nicht sichtbar');
+  });
+
+  test('Admin (ohne Standort) sieht alle Patienten in der Verwaltung', async () => {
+    const pts = (await get('/api/staff/patients', await login('admin@demo.example'))).json();
+    assert.ok(pts.length >= 6);
   });
 });

@@ -8,7 +8,7 @@ import { one, pool, q, tx } from '../db.js';
 import { decJson, decrypt, encJson, encrypt, matchTotp, newToken, newTotpSecret, sha256, totpAt, totpUri } from '../crypto.js';
 import { audit, verifyChain, type Actor } from '../audit.js';
 import { HttpError, parse } from '../http.js';
-import { allow, COOKIE, loadSession, requireStaff, setSessionCookie, type Role } from '../staffAuth.js';
+import { allow, COOKIE, loadSession, requireStaff, setSessionCookie, type Role, type StaffUser } from '../staffAuth.js';
 import { CHECKIN_OK, controlDue, daysSince, orderNo, supplyDays } from '../domain.js';
 
 const actorOf = (req: FastifyRequest): Actor => ({ type: 'STAFF', id: req.staff!.id, label: `${req.staff!.display_name} (${roleLabel[req.staff!.role]})` });
@@ -40,30 +40,66 @@ async function sendPracticeMessage(c: any, patientId: string, staffId: string | 
   await c.query('insert into message (patient_id, from_patient, staff_id, body_enc) values ($1, false, $2, $3)', [patientId, staffId, encrypt(body)]);
 }
 
+// ---------------- Sichtbarkeit nach Standort ----------------
+// Ärztin: eigene Patienten (auch an anderen Standorten) + eigener Standort. MPA: eigener Standort. Ohne Standort (Admin, Leitung): alle.
+const scopeParams = (u: StaffUser) => [u.site_id, u.role === 'ARZT' ? u.id : null];
+/** SQL-Bedingung; belegt die Parameter $a (Standort) und $a+1 (Ärztin). */
+const inScope = (a: number, p = 'p') => `($${a}::uuid is null or ${p}.site_id = $${a}::uuid or ${p}.doctor_id = $${a + 1}::uuid)`;
+/** Patient im eigenen Bereich, sonst 404 (verrät nicht, dass es ihn gibt). */
+async function patientInScope(c: any, id: string, u: StaffUser) {
+  const p = await one(`select p.* from patient p where p.id = $1 and ${inScope(2)}`, [id, ...scopeParams(u)], c);
+  if (!p) throw new HttpError(404, 'Nicht gefunden');
+  return p;
+}
+
+// ---------------- Anmelde-Sperre ----------------
+const LOCKED_MSG = `Zu viele Fehlversuche. Bitte in ${config.lockMinutes} Minuten erneut versuchen.`;
+const throttleKeys = (email: string, ip: string) => ({ local: `ei:${sha256(email)}:${ip}`, global: `e:${sha256(email)}` });
+
+/** Zählt einen Fehlversuch im aktuellen Fenster; true, wenn damit gesperrt. */
+async function bump(c: any, key: string, limit: number): Promise<boolean> {
+  const r = await one(
+    `insert into login_throttle (key, failures, window_start) values ($1, 1, now())
+     on conflict (key) do update set
+       failures = case when login_throttle.window_start < now() - ($2 || ' minutes')::interval then 1 else login_throttle.failures + 1 end,
+       window_start = case when login_throttle.window_start < now() - ($2 || ' minutes')::interval then now() else login_throttle.window_start end
+     returning failures`, [key, String(config.lockMinutes)], c);
+  if (r.failures < limit) return false;
+  await c.query(`update login_throttle set locked_until = now() + ($2 || ' minutes')::interval where key = $1`, [key, String(config.lockMinutes)]);
+  return true;
+}
+
+/** Gesperrt, wenn diese IP für diese E-Mail gesperrt ist, oder global gesperrt und die IP nie erfolgreich angemeldet war. */
+async function isLocked(keys: { local: string; global: string }, userId: string | null, ip: string): Promise<boolean> {
+  const rows = await q('select key from login_throttle where key = any($1) and locked_until > now()', [[keys.local, keys.global]]);
+  if (rows.some((r) => r.key === keys.local)) return true;
+  if (!rows.length) return false;
+  if (!userId) return true;
+  const known = await one(`select 1 from staff_session where user_id = $1 and stage = 'FULL' and ip = $2 and created_at > now() - interval '30 days' limit 1`, [userId, ip]);
+  return !known;
+}
+
 export async function staffRoutes(app: FastifyInstance) {
   // ---------------- Anmeldung ----------------
   app.post('/api/staff/auth/login', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const body = parse(z.object({ email: z.string().email().max(200), password: z.string().min(1).max(200) }), req.body);
     const email = body.email.toLowerCase().trim();
     const u = await one('select * from staff_user where email = $1 and active', [email]);
-    if (u?.locked_until && new Date(u.locked_until) > new Date()) {
-      throw new HttpError(423, `Konto vorübergehend gesperrt. Bitte in ${config.lockMinutes} Minuten erneut versuchen.`, 'LOCKED');
-    }
+    const keys = throttleKeys(email, req.ip);
+    // Gleiche Antwort für existierende und unbekannte Konten.
+    if (await isLocked(keys, u?.id ?? null, req.ip)) throw new HttpError(423, LOCKED_MSG, 'LOCKED');
     const ok = await argonVerify(u?.password_hash ?? (await getDummyHash()), body.password).catch(() => false);
     if (!u || !ok) {
       await tx(async (c) => {
-        if (u) {
-          const r = await one('update staff_user set failed_logins = failed_logins + 1, locked_until = case when failed_logins + 1 >= $2 then now() + ($3 || \' minutes\')::interval else null end where id = $1 returning failed_logins, locked_until', [u.id, config.maxLoginFailures, String(config.lockMinutes)], c);
-          await audit(c, { type: 'SYSTEM', label: 'Anmeldung' }, r.locked_until ? 'auth.account_locked' : 'auth.login_failed', 'staff_user', u.id, { email }, req.ip);
-        } else {
-          await audit(c, { type: 'SYSTEM', label: 'Anmeldung' }, 'auth.login_failed', null, null, { email }, req.ip);
-        }
+        const local = await bump(c, keys.local, config.maxLoginFailures);
+        const global = await bump(c, keys.global, config.maxLoginFailuresGlobal);
+        await audit(c, { type: 'SYSTEM', label: 'Anmeldung' }, local || global ? 'auth.account_locked' : 'auth.login_failed', u ? 'staff_user' : null, u?.id ?? null, { email, scope: global ? 'global' : local ? 'ip' : undefined }, req.ip);
       });
       throw new HttpError(401, 'E-Mail oder Passwort falsch', 'BAD_CREDENTIALS');
     }
     const token = newToken();
     await tx(async (c) => {
-      await c.query('update staff_user set failed_logins = 0, locked_until = null where id = $1', [u.id]);
+      await c.query('delete from login_throttle where key = $1', [keys.local]);
       await c.query(`insert into staff_session (user_id, token_hash, stage, expires_at, ip, user_agent) values ($1,$2,'MFA', now() + interval '10 minutes', $3, $4)`, [u.id, sha256(token), req.ip, String(req.headers['user-agent'] ?? '').slice(0, 300)]);
       await audit(c, { type: 'STAFF', id: u.id, label: u.display_name }, 'auth.password_ok', 'staff_user', u.id, {}, req.ip);
     });
@@ -150,10 +186,11 @@ export async function staffRoutes(app: FastifyInstance) {
 
     r.get('/api/staff/overview', async (req) => {
       const u = req.staff!;
-      const [f] = await q(`select count(*)::int n from rx_order o join patient p on p.id = o.patient_id where o.status = 'EINGEGANGEN' and ($1::uuid is null or p.doctor_id = $1)`, [u.role === 'ARZT' ? u.id : null]);
-      const [v] = await q(`select count(*)::int n from rx_order where status in ('FREIGEGEBEN','VERSENDET')`);
-      const pts = await q('select last_control_at from patient');
-      const [m] = await q('select count(*)::int n from message where from_patient and read_at is null');
+      const sc = scopeParams(u);
+      const [f] = await q(`select count(*)::int n from rx_order o join patient p on p.id = o.patient_id where o.status = 'EINGEGANGEN' and ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...sc]);
+      const [v] = await q(`select count(*)::int n from rx_order o join patient p on p.id = o.patient_id where o.status in ('FREIGEGEBEN','VERSENDET') and ${inScope(1)}`, sc);
+      const pts = await q(`select p.last_control_at from patient p where ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...sc]);
+      const [m] = await q(`select count(*)::int n from message m join patient p on p.id = m.patient_id where m.from_patient and m.read_at is null and ${inScope(1)}`, sc);
       return { freigabe: f.n, versand: v.n, recall: pts.filter((p) => controlDue(p.last_control_at)).length, nachrichten: m.n };
     });
 
@@ -167,7 +204,7 @@ export async function staffRoutes(app: FastifyInstance) {
                 (select min(a.starts_at) from appointment_slot a where a.patient_id = o.patient_id and a.starts_at > now()) next_appointment
            from rx_order o join patient p on p.id = o.patient_id join site s on s.id = p.site_id
            join pharmacy ph on ph.id = p.pharmacy_id join medication m on m.id = o.medication_id join staff_user d on d.id = p.doctor_id
-          where o.status = 'EINGEGANGEN' and ($1::uuid is null or p.doctor_id = $1)`, [u.role === 'ARZT' ? u.id : null]);
+          where o.status = 'EINGEGANGEN' and ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...scopeParams(u)]);
       const list = rows.map((o) => {
         const checkin = decJson(o.checkin_enc);
         return {
@@ -220,12 +257,12 @@ export async function staffRoutes(app: FastifyInstance) {
     });
 
     // ---- Versand ----
-    r.get('/api/staff/shipping', { preHandler: allow('ARZT', 'MPA') }, async () => {
+    r.get('/api/staff/shipping', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
       const rows = await q(
         `select o.*, p.ref, p.name_enc, ph.name pharmacy, ph.hin_address, d.display_name doctor
            from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = o.decided_by
-          where o.status in ('FREIGEGEBEN','VERSENDET') or (o.status = 'BEREIT' and o.ready_at > now() - interval '3 days')
-          order by o.status, o.decided_at`);
+          where (o.status in ('FREIGEGEBEN','VERSENDET') or (o.status = 'BEREIT' and o.ready_at > now() - interval '3 days')) and ${inScope(1)}
+          order by o.status, o.decided_at`, scopeParams(req.staff!));
       return rows.map((o) => ({ id: o.id, no: orderNo(o.no), status: o.status, patient: { ref: o.ref, name: name(o.name_enc) }, medication: o.medication_name, dose: o.dose_schema, months: o.approved_months, pharmacy: o.pharmacy, pharmacyHin: o.hin_address, doctor: o.doctor, decidedAt: o.decided_at, formNo: o.rx_form_no, shippedAt: o.shipped_at }));
     });
 
@@ -235,7 +272,7 @@ export async function staffRoutes(app: FastifyInstance) {
         `select o.*, p.ref, p.name_enc, p.birth_year, ph.name pharmacy, ph.city pharmacy_city, d.display_name doctor, m.tablets_per_day
            from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id
            join staff_user d on d.id = o.decided_by join medication m on m.id = o.medication_id
-          where o.id = $1 and o.status in ('FREIGEGEBEN','VERSENDET','BEREIT')`, [id]);
+          where o.id = $1 and o.status in ('FREIGEGEBEN','VERSENDET','BEREIT') and ${inScope(2)}`, [id, ...scopeParams(req.staff!)]);
       if (!o) throw new HttpError(404, 'Nicht gefunden');
       await tx((c) => audit(c, actorOf(req), 'rx.print_viewed', 'rx_order', orderNo(o.no), {}, req.ip));
       const days = o.approved_months * 30;
@@ -246,8 +283,9 @@ export async function staffRoutes(app: FastifyInstance) {
       const { id } = req.params as { id: string };
       const b = parse(z.object({ formNo: z.string().trim().regex(/^[A-Za-z0-9 \-]{4,30}$/) }), req.body);
       return tx(async (c) => {
-        const o = await one(`select o.*, ph.name pharmacy, ph.hin_address from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id where o.id = $1 for update of o`, [id], c);
-        if (!o || o.status !== 'FREIGEGEBEN') throw new HttpError(409, 'Nur freigegebene Bestellungen können versendet werden');
+        const o = await one(`select o.*, ph.name pharmacy, ph.hin_address from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id where o.id = $1 and ${inScope(2)} for update of o`, [id, ...scopeParams(req.staff!)], c);
+        if (!o) throw new HttpError(404, 'Nicht gefunden');
+        if (o.status !== 'FREIGEGEBEN') throw new HttpError(409, 'Nur freigegebene Bestellungen können versendet werden');
         await c.query(`update rx_order set status = 'VERSENDET', rx_form_no = $2, shipped_by = $3, shipped_at = now(), updated_at = now() where id = $1`, [id, b.formNo, req.staff!.id]);
         await audit(c, actorOf(req), 'rx.shipped', 'rx_order', orderNo(o.no), { formNo: b.formNo, pharmacy: o.pharmacy, hinNotice: `simuliert an ${o.hin_address}` }, req.ip);
         return { ok: true };
@@ -258,8 +296,9 @@ export async function staffRoutes(app: FastifyInstance) {
     r.post('/api/staff/orders/:id/ready', { preHandler: allow('MPA') }, async (req) => {
       const { id } = req.params as { id: string };
       return tx(async (c) => {
-        const o = await one(`select o.*, ph.name pharmacy from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id where o.id = $1 for update of o`, [id], c);
-        if (!o || o.status !== 'VERSENDET') throw new HttpError(409, 'Nur versendete Rezepte können als bereit gemeldet werden');
+        const o = await one(`select o.*, ph.name pharmacy from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id where o.id = $1 and ${inScope(2)} for update of o`, [id, ...scopeParams(req.staff!)], c);
+        if (!o) throw new HttpError(404, 'Nicht gefunden');
+        if (o.status !== 'VERSENDET') throw new HttpError(409, 'Nur versendete Rezepte können als bereit gemeldet werden');
         await c.query(`update rx_order set status = 'BEREIT', ready_at = now(), updated_at = now() where id = $1`, [id]);
         await audit(c, { type: 'PHARMACY', label: `${o.pharmacy} (simuliert durch ${req.staff!.display_name})` }, 'rx.ready_for_pickup', 'rx_order', orderNo(o.no), {}, req.ip);
         return { ok: true };
@@ -273,15 +312,14 @@ export async function staffRoutes(app: FastifyInstance) {
         `select p.id, p.ref, p.name_enc, p.last_control_at, p.doctor_id, s.name site, d.display_name doctor,
                 (select min(a.starts_at) from appointment_slot a where a.patient_id = p.id and a.starts_at > now()) next_appointment
            from patient p join site s on s.id = p.site_id join staff_user d on d.id = p.doctor_id
-          where ($1::uuid is null or p.doctor_id = $1) order by p.last_control_at nulls first`, [u.role === 'ARZT' ? u.id : null]);
+          where ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)} order by p.last_control_at nulls first`, [u.role === 'ARZT' ? u.id : null, ...scopeParams(u)]);
       return rows.map((p) => ({ id: p.id, ref: p.ref, name: name(p.name_enc), site: p.site, doctor: p.doctor, lastControlAt: p.last_control_at, due: controlDue(p.last_control_at), nextAppointment: p.next_appointment, canMarkDone: u.role === 'ARZT' && p.doctor_id === u.id }));
     });
 
     r.post('/api/staff/patients/:id/invite', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
       const { id } = req.params as { id: string };
       return tx(async (c) => {
-        const p = await one('select ref from patient where id = $1', [id], c);
-        if (!p) throw new HttpError(404, 'Nicht gefunden');
+        const p = await patientInScope(c, id, req.staff!);
         await sendPracticeMessage(c, id, req.staff!.id, 'Deine Kontrolle ist fällig. Unter «Termine» findest du freie Video-Kontrollen, ein Tipp genügt.');
         await audit(c, actorOf(req), 'recall.invited', 'patient', p.ref, {}, req.ip);
         return { ok: true };
@@ -301,18 +339,17 @@ export async function staffRoutes(app: FastifyInstance) {
     });
 
     // ---- Nachrichten ----
-    r.get('/api/staff/messages', { preHandler: allow('ARZT', 'MPA') }, async () => {
+    r.get('/api/staff/messages', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
       const rows = await q(
         `select p.id, p.ref, p.name_enc, max(m.created_at) last_at,
                 count(*) filter (where m.from_patient and m.read_at is null)::int unread
-           from message m join patient p on p.id = m.patient_id group by p.id order by unread desc, last_at desc`);
+           from message m join patient p on p.id = m.patient_id where ${inScope(1)} group by p.id order by unread desc, last_at desc`, scopeParams(req.staff!));
       return rows.map((p) => ({ patientId: p.id, ref: p.ref, name: name(p.name_enc), lastAt: p.last_at, unread: p.unread }));
     });
 
     r.get('/api/staff/messages/:patientId', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
       const { patientId } = req.params as { patientId: string };
-      const p = await one('select ref, name_enc from patient where id = $1', [patientId]);
-      if (!p) throw new HttpError(404, 'Nicht gefunden');
+      const p = await patientInScope(pool, patientId, req.staff!);
       const rows = await q('select m.*, s.display_name staff from message m left join staff_user s on s.id = m.staff_id where patient_id = $1 order by created_at', [patientId]);
       await tx(async (c) => {
         await c.query('update message set read_at = now() where patient_id = $1 and from_patient and read_at is null', [patientId]);
@@ -325,8 +362,7 @@ export async function staffRoutes(app: FastifyInstance) {
       const { patientId } = req.params as { patientId: string };
       const b = parse(z.object({ body: z.string().trim().min(1).max(2000) }), req.body);
       return tx(async (c) => {
-        const p = await one('select ref from patient where id = $1', [patientId], c);
-        if (!p) throw new HttpError(404, 'Nicht gefunden');
+        const p = await patientInScope(c, patientId, req.staff!);
         await sendPracticeMessage(c, patientId, req.staff!.id, b.body);
         await audit(c, actorOf(req), 'message.sent', 'patient', p.ref, {}, req.ip);
         return { ok: true };
@@ -338,7 +374,7 @@ export async function staffRoutes(app: FastifyInstance) {
       const showNames = req.staff!.role === 'ARZT';
       const rows = await q(
         `select o.*, p.ref, p.name_enc, ph.name pharmacy from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id
-          where o.rx_form_no is not null order by o.shipped_at desc limit 200`);
+          where o.rx_form_no is not null and ${inScope(1)} order by o.shipped_at desc limit 200`, scopeParams(req.staff!));
       await tx((c) => audit(c, actorOf(req), 'btm.viewed', null, null, {}, req.ip));
       return rows.map((o) => ({ no: orderNo(o.no), formNo: o.rx_form_no, patient: showNames ? name(o.name_enc) : o.ref, medication: o.medication_name, months: o.approved_months, pharmacy: o.pharmacy, shippedAt: o.shipped_at, status: o.status, flags: o.flags }));
     });
@@ -367,8 +403,8 @@ export async function staffRoutes(app: FastifyInstance) {
     });
 
     // ---- Verwaltung ----
-    r.get('/api/staff/meta', { preHandler: allow('ADMIN', 'MPA') }, async () => ({
-      sites: await q('select id, name from site order by name'),
+    r.get('/api/staff/meta', { preHandler: allow('ADMIN', 'MPA') }, async (req) => ({
+      sites: await q('select id, name from site where $1::uuid is null or id = $1 order by name', [req.staff!.site_id]),
       pharmacies: await q('select id, name, city from pharmacy order by name'),
       doctors: await q(`select id, display_name from staff_user where role = 'ARZT' and active order by display_name`),
     }));
@@ -379,7 +415,7 @@ export async function staffRoutes(app: FastifyInstance) {
         `select p.id, p.ref, p.name_enc, p.birth_year, p.activated_at, p.activation_expires_at, s.name site, ph.name pharmacy, d.display_name doctor, m.name medication,
                 (select count(*)::int from patient_device x where x.patient_id = p.id and x.revoked_at is null) devices
            from patient p join site s on s.id = p.site_id join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = p.doctor_id
-           left join medication m on m.patient_id = p.id order by p.ref`);
+           left join medication m on m.patient_id = p.id where ${inScope(1)} order by p.ref`, scopeParams(req.staff!));
       return rows.map((p) => ({ id: p.id, ref: p.ref, name: name(p.name_enc), birthYear: p.birth_year, site: p.site, pharmacy: p.pharmacy, doctor: p.doctor, medication: showMed ? p.medication : null, devices: p.devices, activatedAt: p.activated_at, codePending: !!p.activation_expires_at && new Date(p.activation_expires_at) > new Date() }));
     });
 
@@ -389,6 +425,7 @@ export async function staffRoutes(app: FastifyInstance) {
         siteId: z.string().uuid(), pharmacyId: z.string().uuid(), doctorId: z.string().uuid(),
         medication: z.string().trim().min(2).max(80), doseSchema: z.string().regex(/^\d(-\d){2,3}$/), tabletsOnHand: z.number().int().min(0).max(1000),
       }), req.body);
+      if (req.staff!.site_id && b.siteId !== req.staff!.site_id) throw new HttpError(403, 'Nur am eigenen Standort', 'FORBIDDEN');
       const tpd = b.doseSchema.split('-').reduce((s, x) => s + Number(x), 0);
       if (tpd <= 0) throw new HttpError(400, 'Dosis muss mindestens 1 Tablette pro Tag ergeben');
       const code = newActivationCode();
@@ -408,6 +445,7 @@ export async function staffRoutes(app: FastifyInstance) {
       const { id } = req.params as { id: string };
       const code = newActivationCode();
       return tx(async (c) => {
+        await patientInScope(c, id, req.staff!);
         const p = await one(`update patient set activation_code_hash = $2, activation_expires_at = now() + interval '14 days', activation_attempts = 0 where id = $1 returning ref`, [id, sha256(normCode(code))], c);
         if (!p) throw new HttpError(404, 'Nicht gefunden');
         await audit(c, actorOf(req), 'patient.activation_code_issued', 'patient', p.ref, {}, req.ip);
@@ -418,8 +456,7 @@ export async function staffRoutes(app: FastifyInstance) {
     r.post('/api/staff/patients/:id/revoke-devices', { preHandler: allow('ADMIN', 'MPA') }, async (req) => {
       const { id } = req.params as { id: string };
       return tx(async (c) => {
-        const p = await one('select ref from patient where id = $1', [id], c);
-        if (!p) throw new HttpError(404, 'Nicht gefunden');
+        const p = await patientInScope(c, id, req.staff!);
         await c.query('update patient_device set revoked_at = now() where patient_id = $1 and revoked_at is null', [id]);
         await audit(c, actorOf(req), 'patient.devices_revoked', 'patient', p.ref, {}, req.ip);
         return { ok: true };
@@ -427,7 +464,8 @@ export async function staffRoutes(app: FastifyInstance) {
     });
 
     r.get('/api/staff/users', { preHandler: allow('ADMIN') }, async () =>
-      q(`select u.id, u.email, u.display_name, u.role, u.totp_enabled, u.locked_until, u.active, s.name site,
+      q(`select u.id, u.email, u.display_name, u.role, u.totp_enabled, u.active, s.name site,
+                (select max(t.locked_until) from login_throttle t where t.key like 'e%:' || encode(sha256(convert_to(u.email, 'UTF8')), 'hex') || '%' and t.locked_until > now()) locked_until,
                 (select max(last_seen_at) from staff_session x where x.user_id = u.id and x.stage = 'FULL') last_seen
            from staff_user u left join site s on s.id = u.site_id order by u.role, u.display_name`));
 

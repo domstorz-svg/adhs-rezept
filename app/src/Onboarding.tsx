@@ -6,6 +6,7 @@ import { delItem, getBioPin, getItem, setBioPin, setItem } from './storage';
 import { C, F } from './theme';
 import { Big, Cta, Dots, PinPad, T } from './ui';
 
+// Web-Vorschau: deviceSecret ist leer, das Geheimnis liegt als HttpOnly-Cookie beim Browser (für JavaScript unerreichbar).
 export type Device = { deviceId: string; deviceSecret: string };
 
 const WEAK = new Set(['000000', '111111', '123456', '654321', '121212', '112233']);
@@ -16,6 +17,7 @@ export async function loadDevice(): Promise<Device | null> {
 }
 export async function forgetDevice() {
   await delItem('device');
+  if (Platform.OS === 'web') await api('/forget-device', {}, false).catch(() => {});
   if (Platform.OS !== 'web') await delItem('bio_pin').catch(() => {});
   await delItem('bio_on');
 }
@@ -42,8 +44,9 @@ export function Activate({ onDone }: { onDone: (token: string) => void }) {
     (async () => {
       setBusy(true); setErr(null);
       try {
-        const r = await api<{ deviceId: string; deviceSecret: string; token: string }>('/activate', { code, birthYear: Number(year), deviceName: Platform.OS === 'web' ? 'Web-Vorschau' : Platform.OS === 'ios' ? 'iPhone' : 'Android', pin }, false);
-        await setItem('device', JSON.stringify({ deviceId: r.deviceId, deviceSecret: r.deviceSecret }));
+        const web = Platform.OS === 'web';
+        const r = await api<{ deviceId: string; deviceSecret?: string; token: string }>('/activate', { code, birthYear: Number(year), deviceName: web ? 'Web-Vorschau' : Platform.OS === 'ios' ? 'iPhone' : 'Android', pin, webCookie: web }, false);
+        await setItem('device', JSON.stringify({ deviceId: r.deviceId, deviceSecret: r.deviceSecret ?? '' }));
         if (Platform.OS !== 'web') await offerBiometrics(pin);
         onDone(r.token);
       } catch (e) {
@@ -122,7 +125,7 @@ export function Unlock({ device, onDone, onReset }: { device: Device; onDone: (t
   const tryPin = async (p: string) => {
     setBusy(true); setErr(null);
     try {
-      const r = await api<{ token: string }>('/unlock', { ...device, pin: p }, false);
+      const r = await api<{ token: string }>('/unlock', { deviceId: device.deviceId, ...(device.deviceSecret ? { deviceSecret: device.deviceSecret } : {}), pin: p }, false);
       onDone(r.token);
     } catch (e) {
       const ae = e as ApiError;

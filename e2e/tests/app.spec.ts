@@ -36,4 +36,20 @@ test.describe('Patienten-App (Web-Vorschau)', () => {
     await typePin(page, '730514');
     await expect(page.getByText(/Tage ohne Lücke/)).toBeVisible();
   });
+
+  test('Web-Vorschau: kein Geräte-Geheimnis im Browser-Speicher, Entsperren nach Neuladen', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!);
+    await activateApp(page, p, '730514');
+    const stored = await page.evaluate(() => localStorage.getItem('device'));
+    expect(JSON.parse(stored!).deviceSecret).toBe('');
+    const cookies = await page.context().cookies();
+    const pdev = cookies.find((c) => c.name === 'pdev');
+    expect(pdev?.httpOnly).toBe(true);
+    expect(await page.evaluate(() => document.cookie)).not.toContain('pdev');
+
+    await page.reload();
+    await expect(page.getByText('App entsperren')).toBeVisible();
+    await typePin(page, '730514');
+    await expect(page.getByText(/Tage ohne Lücke/)).toBeVisible();
+  });
 });

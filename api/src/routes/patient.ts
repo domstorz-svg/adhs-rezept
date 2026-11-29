@@ -34,12 +34,16 @@ async function newSession(c: any, deviceId: string) {
   return token;
 }
 
+// Web-Vorschau: Geräte-Geheimnis als HttpOnly-Cookie statt in localStorage (für JavaScript unerreichbar).
+const DEVICE_COOKIE = 'pdev';
+const deviceCookieOpts = () => ({ httpOnly: true, sameSite: 'strict' as const, secure: config.secureCookies, path: '/api/patient' });
+
 export async function patientRoutes(app: FastifyInstance) {
   // Aktivierung: Code von der Praxis + Jahrgang. Danach ist das Gerät gebunden und mit PIN geschützt.
-  app.post('/api/patient/activate', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req) => {
-    const b = parse(z.object({ code: z.string().min(8).max(20), birthYear: z.number().int(), deviceName: z.string().trim().min(1).max(60), pin: pinSchema }), req.body);
+  app.post('/api/patient/activate', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const b = parse(z.object({ code: z.string().min(8).max(20), birthYear: z.number().int(), deviceName: z.string().trim().min(1).max(60), pin: pinSchema, webCookie: z.boolean().optional() }), req.body);
     if (weakPins.has(b.pin)) throw new HttpError(400, 'Diese PIN ist zu einfach. Bitte eine andere wählen.', 'WEAK_PIN');
-    return txCounting(async (c) => {
+    const res = await txCounting(async (c) => {
       const p = await one('select * from patient where activation_code_hash = $1 for update', [sha256(normCode(b.code))], c);
       if (!p || !p.activation_expires_at || new Date(p.activation_expires_at) < new Date()) {
         await audit(c, { type: 'SYSTEM', label: 'App-Aktivierung' }, 'patient.activation_failed', null, null, {}, req.ip);
@@ -61,11 +65,40 @@ export async function patientRoutes(app: FastifyInstance) {
       await audit(c, { type: 'PATIENT', id: p.id, label: `Patient ${p.ref}` }, 'patient.device_activated', 'patient_device', d.id, { device: b.deviceName }, req.ip);
       return { deviceId: d.id, deviceSecret: secret, token };
     });
+    if (!b.webCookie) return res;
+    reply.setCookie(DEVICE_COOKIE, `${res.deviceId}.${res.deviceSecret}`, { ...deviceCookieOpts(), maxAge: 180 * 24 * 3600 });
+    return { deviceId: res.deviceId, token: res.token };
+  });
+
+  // Web-Vorschau: Gerät auf diesem Browser vergessen.
+  app.post('/api/patient/forget-device', async (req, reply) => {
+    reply.clearCookie(DEVICE_COOKIE, deviceCookieOpts());
+    return { ok: true };
   });
 
   // Entsperren: Geräte-Geheimnis (sicher auf dem Gerät gespeichert) + PIN. 5 Fehlversuche sperren das Gerät.
-  app.post('/api/patient/unlock', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
-    const b = parse(z.object({ deviceId: z.string().uuid(), deviceSecret: z.string().min(20).max(100), pin: pinSchema }), req.body);
+  app.post('/api/patient/unlock', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const b = parse(z.object({ deviceId: z.string().uuid(), deviceSecret: z.string().min(20).max(100).optional(), pin: pinSchema }), req.body);
+    let secret = b.deviceSecret;
+    const fromCookie = !secret;
+    if (fromCookie) {
+      // Cookie wird automatisch mitgeschickt: zusätzlich eigener Header gegen untergeschobene Anfragen.
+      if (req.headers['x-requested-with'] !== 'app') throw new HttpError(403, 'CSRF-Prüfung fehlgeschlagen', 'CSRF');
+      const raw = req.cookies[DEVICE_COOKIE] ?? '';
+      const dot = raw.indexOf('.');
+      if (dot < 0 || raw.slice(0, dot) !== b.deviceId) throw new HttpError(401, 'Dieses Gerät ist nicht mehr angemeldet', 'DEVICE_REVOKED');
+      secret = raw.slice(dot + 1);
+    }
+    try {
+      return await unlock(req, b.deviceId, secret!, b.pin);
+    } catch (e) {
+      if (fromCookie && (e as HttpError).code === 'DEVICE_REVOKED') reply.clearCookie(DEVICE_COOKIE, deviceCookieOpts());
+      throw e;
+    }
+  });
+
+  const unlock = (req: FastifyRequest, deviceId: string, deviceSecret: string, pin: string) => {
+    const b = { deviceId, deviceSecret, pin };
     return txCounting(async (c) => {
       const d = await one('select d.*, p.ref from patient_device d join patient p on p.id = d.patient_id where d.id = $1 for update of d', [b.deviceId], c);
       if (!d || d.revoked_at || d.secret_hash !== sha256(b.deviceSecret)) return new HttpError(401, 'Dieses Gerät ist nicht mehr angemeldet', 'DEVICE_REVOKED');
@@ -78,7 +111,7 @@ export async function patientRoutes(app: FastifyInstance) {
       const token = await newSession(c, d.id);
       return { token };
     });
-  });
+  };
 
   app.register(async (r) => {
     r.addHook('preHandler', requirePatient);

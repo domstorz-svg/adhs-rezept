@@ -48,6 +48,15 @@ docker run -d --name adhs-testdb -e POSTGRES_USER=adhs -e POSTGRES_PASSWORD=adhs
 DATABASE_URL=postgres://adhs:adhs_dev@127.0.0.1:55432/adhs LOG_LEVEL=silent npm test -w api
 ```
 
+E2E-Tests (Playwright) gegen die laufende Docker-Demo; legen eigene Testpatienten an, laufen also ohne Reset beliebig oft:
+
+```bash
+cd e2e && npm ci && npx playwright install chromium
+npx playwright test               # oder mit installiertem Chrome: npm run test:chrome
+```
+
+CI (GitHub Actions, `.github/workflows/ci.yml`): API-Tests mit Postgres, Build Cockpit, Typecheck App, danach E2E gegen `docker compose up`.
+
 Native App: `cd app && EXPO_PUBLIC_API_URL=http://<IP>:8080 npx expo start` und mit Expo Go öffnen.
 
 ### Demo-Zugänge
@@ -56,7 +65,9 @@ Native App: `cd app && EXPO_PUBLIC_API_URL=http://<IP>:8080 npx expo start` und 
 |---|---|
 | Dr. med. A. Keller (Ärztin) | `keller@demo.example` |
 | Dr. med. M. Huber (Arzt) | `huber@demo.example` |
-| S. Brunner (MPA) | `brunner@demo.example` |
+| S. Brunner (MPA, Standort A) | `brunner@demo.example` |
+| T. Rossi (MPA, Standort B) | `rossi@demo.example` |
+| L. Graf (MPA, Standort C) | `graf@demo.example` |
 | R. Meier (Praxisleitung) | `leitung@demo.example` |
 | IT-Admin | `admin@demo.example` |
 
@@ -65,9 +76,10 @@ Patienten-App: Code `DEMO-LUCA` + Jahrgang `1991` (Luca M.) oder `DEMO-ELENA` + 
 
 ## Sicherheit (umgesetzt)
 
-- **Praxis**: Passwort (Argon2id) + TOTP-2FA Pflicht (jeder Code nur einmal gültig), neue Sitzungs-ID nach 2FA, Sperre nach 5 Fehlversuchen (15 Min.), Sitzung endet nach 15 Min. Inaktivität, Cookie `HttpOnly` + `SameSite=Strict`, CSRF-Header auf allen ändernden Anfragen (auch Login/Logout).
-- **Patienten**: einmaliger Aktivierungscode (14 Tage) + Jahrgang, Gerätebindung (Geheimnis im Keychain/Keystore), 6-stellige PIN (Argon2id, schwache PINs verboten, 5 Fehlversuche sperren das Gerät), Face ID optional, App sperrt nach 1 Min. im Hintergrund, «Alle Geräte abmelden».
+- **Praxis**: Passwort (Argon2id) + TOTP-2FA Pflicht (jeder Code nur einmal gültig), neue Sitzungs-ID nach 2FA, Sperre nach 5 Fehlversuchen pro E-Mail und IP (15 Min.; ein Angreifer sperrt nur sich selbst, unbekannte E-Mails verhalten sich identisch), globale Schwelle 50 Fehlversuche sperrt nur IPs ohne frühere erfolgreiche Anmeldung, Sitzung endet nach 15 Min. Inaktivität, Cookie `HttpOnly` + `SameSite=Strict`, CSRF-Header auf allen ändernden Anfragen (auch Login/Logout).
+- **Patienten**: einmaliger Aktivierungscode (14 Tage) + Jahrgang, Gerätebindung (Geheimnis im Keychain/Keystore; Web-Vorschau als HttpOnly-Cookie, nie in `localStorage`), 6-stellige PIN (Argon2id, schwache PINs verboten, 5 Fehlversuche sperren das Gerät), Face ID optional, App sperrt nach 1 Min. im Hintergrund, «Alle Geräte abmelden».
 - **Rollen**: nur die verschreibende Ärztin gibt frei; MPA versendet; Praxisleitung sieht nur Kennzahlen (BtM-Liste pseudonymisiert); Admin sieht keine Gesundheitsdaten.
+- **Standorte**: Ärztin sieht ihre eigenen Patienten (an allen Standorten) plus ihren Standort; MPA nur ihren Standort; Personal ohne Standort (Admin, Leitung) alles im Rahmen der Rolle. Fremde Patienten liefern 404.
 - **Verschlüsselung**: Patientennamen, Check-ins, Nachrichten, Ablehnungsgründe AES-256-GCM auf Feldebene (`DATA_KEY`, in Produktion aus HSM/KMS).
 - **Protokoll**: jede Aktion und Lesezugriffe, Hash-Kette mit Prüfung im Cockpit, DB-Trigger blockieren UPDATE/DELETE/TRUNCATE.
 - **Fachliche Prüfungen**: eine offene Bestellung pro Patient, Warnung bei früher Bestellung (>14 Tage Vorrat) oder <20 Tagen seit letzter, 3 Monate nur mit bestätigter Begründung, Kontrolle fällig nach 180 Tagen.
@@ -75,12 +87,10 @@ Patienten-App: Code `DEMO-LUCA` + Jahrgang `1991` (Luca M.) oder `DEMO-ELENA` + 
 - **Demo-Modus** (Demo-Konten, 2FA-Code ohne App) ist mit `NODE_ENV=production` aus, ausser `DEMO_MODE=true` ist ausdrücklich gesetzt.
 - **Tests**: `api/test/security.test.ts` prüft Rollenmatrix, Datenminimierung, Sitzungsablauf, 2FA-Replay und -Sperre, CSRF, Patienten-Isolation, PIN-/Code-Sperren, Verschlüsselung, Protokoll und Header.
 
-Bekannte Restrisiken (bewusst offen, vor Pilot klären):
+Bekannte Restrisiken (vor Pilot klären):
 
-- Kontosperre verrät, ob eine E-Mail existiert (423 nur für echte Konten) und erlaubt gezieltes Sperren eines Kontos.
-- Web-Vorschau der App speichert das Geräte-Geheimnis in `localStorage` (nur Demo; auf dem Telefon Keychain/Keystore).
-- Rate-Limits pro IP: hinter einem Proxy zwingend `TRUST_PROXY=true`, sonst teilen sich alle eine IP.
-- MPA und Ärztinnen sehen Nachrichten und Versand standortübergreifend.
+- Rate-Limits und Login-Sperre arbeiten pro IP: hinter einem Proxy zwingend `TRUST_PROXY=true`, sonst teilen sich alle eine IP.
+- Personal mit mehreren Standorten ist nicht abbildbar (ein Standort pro Konto).
 
 ## Aufbau
 
@@ -99,12 +109,12 @@ Stand 29.11.2026:
 - [x] Docker: `docker compose up --build` startet Postgres + API mit Cockpit und App-Web (Multi-Stage, read-only Container, ohne Root).
 - [x] ADHS-Feinschliff: 5 Sek. «Rückgängig» nach Freigabe/Kontrolle (Taste Z), Esc schliesst Dialoge, Toasts bleiben je nach Textlänge stehen, «Frage X von 4», Doppeltipp-Schutz, «Bewegung reduzieren» respektiert, Touch-Ziele ≥ 44 px.
 - [x] Sicherheit: 35 API-Tests grün. Behoben: PIN- und Aktivierungs-Sperre griffen nie (Zähler wurden zurückgerollt), 2FA-Replay, Demo-Modus standardmässig an, Admin sah Medikamente, 500er bei ungültigen IDs, Login ohne CSRF-Header.
+- [x] Restrisiken behoben: Login-Sperre verrät keine Konten mehr und sperrt die Praxis nicht aus, Geräte-Geheimnis der Web-Vorschau nur als HttpOnly-Cookie, Sichtbarkeit nach Standort. 46 API-Tests, 6 E2E-Tests, CI.
 - [x] Patienten-App: Aktivierung, PIN/Face ID, Heute-Karte mit Tablettenreihe, «Du bist dran / Praxis ist dran», 4-Fragen-Bestellung, Status-Leiste, Termine, Nachrichten, Vorrat korrigieren, Geräte abmelden. Webvorschau unter `/app/` getestet.
 
 Nächste Schritte:
 
 1. **Hosting für Testpersonen**: Schweizer Anbieter (z. B. Infomaniak, Exoscale), HTTPS, `SECURE_COOKIES=true`, `TRUST_PROXY=true`, eigener `DATA_KEY`.
 2. **Push-Mitteilungen** ohne Inhalt (Expo Notifications) statt Abfragen alle 8 s; Erinnerungen (`reminder`) per Job verschicken.
-3. **E2E-Tests** für Cockpit und App (Playwright), CI auf GitHub Actions.
-4. Sicherheit vor Pilot: Key-Rotation, Trennung Identitäts-/Gesundheitsdatenbank, Passkeys, externer Pentest, DSFA.
-5. Zeitzone: Erinnerungen rechnen fest mit UTC+1 (`api/src/routes/patient.ts`), auf Europe/Zurich umstellen.
+3. Sicherheit vor Pilot: Key-Rotation, Trennung Identitäts-/Gesundheitsdatenbank, Passkeys, externer Pentest, DSFA.
+4. Zeitzone: Erinnerungen rechnen fest mit UTC+1 (`api/src/routes/patient.ts`), auf Europe/Zurich umstellen.

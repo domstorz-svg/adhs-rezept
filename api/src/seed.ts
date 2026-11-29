@@ -28,6 +28,9 @@ export async function seed() {
     const keller = await staff('keller@demo.example', 'Dr. med. A. Keller', 'ARZT', A);
     const huber = await staff('huber@demo.example', 'Dr. med. M. Huber', 'ARZT', B);
     await staff('brunner@demo.example', 'S. Brunner', 'MPA', A);
+    // MPA sehen nur ihren Standort, daher je eine pro Standort.
+    await staff('rossi@demo.example', 'T. Rossi', 'MPA', B);
+    await staff('graf@demo.example', 'L. Graf', 'MPA', C);
     await staff('leitung@demo.example', 'R. Meier', 'LEITUNG', null);
     await staff('admin@demo.example', 'IT-Admin', 'ADMIN', null);
 
