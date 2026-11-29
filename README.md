@@ -72,6 +72,7 @@ Native App: `cd app && EXPO_PUBLIC_API_URL=http://<IP>:8080 npx expo start` und 
 | S. Brunner (MPA, Standort A) | `brunner@demo.example` |
 | T. Rossi (MPA, Standort B) | `rossi@demo.example` |
 | L. Graf (MPA, Standort C) | `graf@demo.example` |
+| N. Weber (MPA, Springerin Standort B + C) | `weber@demo.example` |
 | R. Meier (Praxisleitung) | `leitung@demo.example` |
 | IT-Admin | `admin@demo.example` |
 
@@ -82,19 +83,22 @@ Patienten-App: Code `DEMO-LUCA` + Jahrgang `1991` (Luca M.) oder `DEMO-ELENA` + 
 
 - **Praxis**: Passwort (Argon2id) + TOTP-2FA Pflicht (jeder Code nur einmal gültig), neue Sitzungs-ID nach 2FA, Sperre nach 5 Fehlversuchen pro E-Mail und IP (15 Min.; ein Angreifer sperrt nur sich selbst, unbekannte E-Mails verhalten sich identisch), globale Schwelle 50 Fehlversuche sperrt nur IPs ohne frühere erfolgreiche Anmeldung, Sitzung endet nach 15 Min. Inaktivität, Cookie `HttpOnly` + `SameSite=Strict`, CSRF-Header auf allen ändernden Anfragen (auch Login/Logout).
 - **Patienten**: einmaliger Aktivierungscode (14 Tage) + Jahrgang, Gerätebindung (Geheimnis im Keychain/Keystore; Web-Vorschau als HttpOnly-Cookie, nie in `localStorage`), 6-stellige PIN (Argon2id, schwache PINs verboten, 5 Fehlversuche sperren das Gerät), Face ID optional, App sperrt nach 1 Min. im Hintergrund, «Alle Geräte abmelden».
-- **Rollen**: nur die verschreibende Ärztin gibt frei; MPA versendet; Praxisleitung sieht nur Kennzahlen (BtM-Liste pseudonymisiert); Admin sieht keine Gesundheitsdaten.
-- **Standorte**: Ärztin sieht ihre eigenen Patienten (an allen Standorten) plus ihren Standort; MPA nur ihren Standort; Personal ohne Standort (Admin, Leitung) alles im Rahmen der Rolle. Fremde Patienten liefern 404.
+- **Rollen**: nur die verschreibende Ärztin gibt frei; MPA versendet, legt Patienten an und gibt Aktivierungscodes aus; Praxisleitung sieht nur Kennzahlen (BtM-Liste pseudonymisiert); Admin verwaltet Konten und kann App-Geräte abmelden, sieht aber keine Gesundheitsdaten (auch im Protokoll sind fachliche Details für ihn geschwärzt) und kann keine Codes erzeugen (sonst könnte er mit dem Jahrgang ein Patientenkonto übernehmen). Die Rechte stehen als eine Tabelle in `api/test/roles.test.ts`; eine neue Route ohne Eintrag lässt den Test scheitern.
+- **Standorte**: Personal kann an mehreren Standorten arbeiten (Tabelle `staff_user_site`). Ärztin sieht ihre eigenen Patienten (an allen Standorten) plus ihre Standorte; MPA nur ihre Standorte; Praxisleitung und Admin standortübergreifend im Rahmen der Rolle. Ärztin/MPA ohne Standort sehen niemanden (fail-safe, nie «alle»). Fremde Patienten und Bestellungen liefern 404, nicht 403.
+- **Neuer Aktivierungscode** für ein Konto mit angemeldetem Gerät: Die Person bekommt eine Nachricht in der App («Warst du das nicht? …»).
+- **Proxy**: `TRUST_PROXY` nimmt die IP/CIDR des eigenen Reverse-Proxys (empfohlen) oder eine Hop-Anzahl; ohne Angabe wird `X-Forwarded-For` ignoriert (gefälschte Header umgehen keine Sperre). Kommt der Header trotzdem an, warnt das Log einmal.
 - **Verschlüsselung**: Patientennamen, Check-ins, Nachrichten, Ablehnungsgründe AES-256-GCM auf Feldebene (`DATA_KEY`, in Produktion aus HSM/KMS).
 - **Protokoll**: jede Aktion und Lesezugriffe, Hash-Kette mit Prüfung im Cockpit, DB-Trigger blockieren UPDATE/DELETE/TRUNCATE.
 - **Fachliche Prüfungen**: eine offene Bestellung pro Patient, Warnung bei früher Bestellung (>14 Tage Vorrat) oder <20 Tagen seit letzter, 3 Monate nur mit bestätigter Begründung, Kontrolle fällig nach 180 Tagen.
 - HTTP: Helmet (CSP nur `'self'`, HSTS bei HTTPS, no-referrer), Rate-Limits, `Cache-Control: no-store`, Schriften selbst gehostet (keine Google-Requests), ungültige IDs → 404.
 - **Demo-Modus** (Demo-Konten, 2FA-Code ohne App) ist mit `NODE_ENV=production` aus, ausser `DEMO_MODE=true` ist ausdrücklich gesetzt.
-- **Tests**: `api/test/security.test.ts` prüft Rollenmatrix, Datenminimierung, Sitzungsablauf, 2FA-Replay und -Sperre, CSRF, Patienten-Isolation, PIN-/Code-Sperren, Verschlüsselung, Protokoll und Header.
+- **Tests**: `api/test/security.test.ts` prüft Rollen, Datenminimierung, Sitzungsablauf, 2FA-Replay und -Sperre, CSRF, Patienten-Isolation, PIN-/Code-Sperren, Verschlüsselung, Protokoll und Header. `api/test/roles.test.ts` prüft alle 26 Cockpit-Routen gegen alle 4 Rollen, Admin ohne Gesundheitsdaten und ohne Konto-Übernahme, mehrere Standorte, Kontodeaktivierung, Höchstdauer der Sitzung, App-Sitzungen, Demo-Schalter und `TRUST_PROXY`. E2E: HTML in Nachrichten wird nur als Text gezeigt, Header, CSRF, Abmelden.
 
 Bekannte Restrisiken (vor Pilot klären):
 
-- Rate-Limits und Login-Sperre arbeiten pro IP: hinter einem Proxy zwingend `TRUST_PROXY=true`, sonst teilen sich alle eine IP.
-- Personal mit mehreren Standorten ist nicht abbildbar (ein Standort pro Konto).
+- Rate-Limits und Login-Sperre arbeiten pro IP: hinter einem Proxy `TRUST_PROXY=<Proxy-IP>` setzen (das Log warnt, wenn es fehlt). Rate-Limits liegen im Speicher eines Prozesses; bei mehreren Instanzen einen gemeinsamen Speicher (Redis) verwenden.
+- Standorte von Personal lassen sich noch nicht im Cockpit ändern (nur per Datenbank/Seed).
+- Admin kann App-Geräte abmelden, aber keine Codes ausgeben: Das ist die sichere Variante, verlangt aber, dass immer eine MPA erreichbar ist.
 
 ## Aufbau
 
@@ -114,11 +118,12 @@ Stand 29.11.2026:
 - [x] ADHS-Feinschliff: 5 Sek. «Rückgängig» nach Freigabe/Kontrolle (Taste Z), Esc schliesst Dialoge, Toasts bleiben je nach Textlänge stehen, «Frage X von 4», Doppeltipp-Schutz, «Bewegung reduzieren» respektiert, Touch-Ziele ≥ 44 px.
 - [x] Sicherheit: 35 API-Tests grün. Behoben: PIN- und Aktivierungs-Sperre griffen nie (Zähler wurden zurückgerollt), 2FA-Replay, Demo-Modus standardmässig an, Admin sah Medikamente, 500er bei ungültigen IDs, Login ohne CSRF-Header.
 - [x] Restrisiken behoben: Login-Sperre verrät keine Konten mehr und sperrt die Praxis nicht aus, Geräte-Geheimnis der Web-Vorschau nur als HttpOnly-Cookie, Sichtbarkeit nach Standort. 46 API-Tests, 6 E2E-Tests, CI.
+- [x] Sicherheits- und Rollentests (Etappe 3): 74 API-Tests, 8 E2E-Tests. Behoben: Admin konnte über einen neuen Aktivierungscode ein Patientenkonto übernehmen und sah im Protokoll Medikamenten-Details; fremde Ärztin bekam 403 statt 404 (verriet Bestellungen an anderen Standorten); `TRUST_PROXY` vertraute jedem Header; 2FA-Reset für unbekannte Konten meldete Erfolg. Neu: mehrere Standorte pro Konto (fail-safe), Hinweis an Patienten bei neuem Code.
 - [x] Patienten-App: Aktivierung, PIN/Face ID, Heute-Karte mit Tablettenreihe, «Du bist dran / Praxis ist dran», 4-Fragen-Bestellung, Status-Leiste, Termine, Nachrichten, Vorrat korrigieren, Geräte abmelden. Webvorschau unter `/app/` getestet.
 
 Nächste Schritte:
 
-1. **Hosting für Testpersonen**: Schweizer Anbieter (z. B. Infomaniak, Exoscale), HTTPS, `SECURE_COOKIES=true`, `TRUST_PROXY=true`, eigener `DATA_KEY`.
+1. **Hosting für Testpersonen**: Schweizer Anbieter (z. B. Infomaniak, Exoscale), HTTPS, `SECURE_COOKIES=true`, `TRUST_PROXY=<Proxy-IP>`, eigener `DATA_KEY`.
 2. **Push-Mitteilungen** ohne Inhalt (Expo Notifications) statt Abfragen alle 8 s; Erinnerungen (`reminder`) per Job verschicken.
 3. Sicherheit vor Pilot: Key-Rotation, Trennung Identitäts-/Gesundheitsdatenbank, Passkeys, externer Pentest, DSFA.
 4. Zeitzone: Erinnerungen rechnen fest mit UTC+1 (`api/src/routes/patient.ts`), auf Europe/Zurich umstellen.

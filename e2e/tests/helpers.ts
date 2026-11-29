@@ -52,7 +52,7 @@ export async function freshPatient(baseURL: string, opts: { tablets?: number } =
   const mpa = await mpaSession(baseURL);
   const meta = await (await mpa.get('/api/staff/meta')).json();
   const me = await (await mpa.get('/api/staff/auth/me')).json();
-  const site = meta.sites.find((s: any) => s.id === me.site_id) ?? meta.sites[0];
+  const site = meta.sites.find((s: any) => me.site_ids?.includes(s.id)) ?? meta.sites[0];
   const doctor = meta.doctors.find((d: any) => /Keller/.test(d.display_name)) ?? meta.doctors[0];
   const name = `E2E ${Math.random().toString(36).slice(2, 7).toUpperCase()}.`;
   const birthYear = 1995;

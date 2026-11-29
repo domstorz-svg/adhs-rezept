@@ -23,16 +23,21 @@ export async function seed() {
     const pharm = async (n: string, city: string) => (await q('insert into pharmacy (name, city, hin_address) values ($1,$2,$3) returning id', [n, city, `apotheke-${city.toLowerCase()}@demo.example`], c))[0].id;
     const see = await pharm('Apotheke am See', 'Seedorf'), bahnhof = await pharm('Bahnhof-Apotheke', 'Bahnhofstadt'), dorf = await pharm('Dorf-Apotheke', 'Dorfen'), seestr = await pharm('Apotheke Seestrasse', 'Seestadt'), rot = await pharm('Rotpunkt Apotheke', 'Rotstadt');
 
-    const staff = async (email: string, name: string, role: string, siteId: string | null) =>
-      (await q('insert into staff_user (email, display_name, role, site_id, password_hash) values ($1,$2,$3,$4,$5) returning id', [email, name, role, siteId, pw], c))[0].id;
+    const staff = async (email: string, name: string, role: string, ...sites: string[]) => {
+      const id = (await q('insert into staff_user (email, display_name, role, password_hash) values ($1,$2,$3,$4) returning id', [email, name, role, pw], c))[0].id;
+      for (const s of sites) await c.query('insert into staff_user_site (user_id, site_id) values ($1,$2)', [id, s]);
+      return id;
+    };
     const keller = await staff('keller@demo.example', 'Dr. med. A. Keller', 'ARZT', A);
     const huber = await staff('huber@demo.example', 'Dr. med. M. Huber', 'ARZT', B);
     await staff('brunner@demo.example', 'S. Brunner', 'MPA', A);
     // MPA sehen nur ihren Standort, daher je eine pro Standort.
     await staff('rossi@demo.example', 'T. Rossi', 'MPA', B);
     await staff('graf@demo.example', 'L. Graf', 'MPA', C);
-    await staff('leitung@demo.example', 'R. Meier', 'LEITUNG', null);
-    await staff('admin@demo.example', 'IT-Admin', 'ADMIN', null);
+    // Springerin: arbeitet an zwei Standorten.
+    await staff('weber@demo.example', 'N. Weber', 'MPA', B, C);
+    await staff('leitung@demo.example', 'R. Meier', 'LEITUNG');
+    await staff('admin@demo.example', 'IT-Admin', 'ADMIN');
 
     let ref = 1000;
     const patient = async (o: { name: string; born: number; site: string; pharmacy: string; doctor: string; med: string; dose: string; supply: number; control: number; streak: number; code?: string }) => {

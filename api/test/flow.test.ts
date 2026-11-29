@@ -70,7 +70,7 @@ test('ganzer Ablauf', async () => {
   r = await app.inject({ method: 'POST', url: `/api/staff/orders/${orderId}/approve`, headers: { cookie: mpa, ...H }, payload: { months: 1 } });
   assert.equal(r.statusCode, 403, 'MPA darf nicht freigeben');
   r = await app.inject({ method: 'POST', url: `/api/staff/orders/${orderId}/approve`, headers: { cookie: huber, ...H }, payload: { months: 1 } });
-  assert.equal(r.statusCode, 403, 'fremde Ärztin darf nicht freigeben');
+  assert.equal(r.statusCode, 404, 'fremde Ärztin an anderem Standort: sieht die Bestellung nicht einmal');
   r = await app.inject({ method: 'POST', url: `/api/staff/orders/${orderId}/approve`, headers: { cookie: arzt }, payload: { months: 1 } });
   assert.equal(r.statusCode, 403, 'ohne CSRF-Header');
 

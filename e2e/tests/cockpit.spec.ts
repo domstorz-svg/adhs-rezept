@@ -45,6 +45,10 @@ test.describe('Praxis-Cockpit', () => {
     await expect(page.getByRole('heading', { name: 'Verwaltung' })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Medikament' })).toHaveCount(0);
     await expect(page.locator('body')).not.toContainText(/Methylphenidat|Lisdexamfetamin/);
+    // Keine Konto-Übernahme: Codes und neue Patienten nur durch die MPA.
+    await expect(page.getByRole('button', { name: 'Patient anlegen' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Neuer Code' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Praxis-Konten' })).toBeVisible();
   });
 });
 

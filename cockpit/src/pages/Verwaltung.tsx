@@ -11,6 +11,7 @@ export function Verwaltung({ ctx }: { ctx: Ctx }) {
   const meta = useLoad<Meta>(() => api('/meta'), []);
   const users = useLoad<U[]>(() => (ctx.me.role === 'ADMIN' ? api('/users') : Promise.resolve([])), []);
   const showMed = ctx.me.role !== 'ADMIN'; // Admin sieht keine Gesundheitsdaten
+  const canOnboard = ctx.me.role === 'MPA'; // Codes nur durch die MPA (sonst wäre eine Konto-Übernahme durch den Admin möglich)
   const [code, setCode] = useState<{ name: string; code: string } | null>(null);
   const [form, setForm] = useState(false);
 
@@ -21,8 +22,8 @@ export function Verwaltung({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <div className="mhead">
-        <div><h2>Verwaltung</h2><p className="sub">Patienten anlegen und App-Zugang per Aktivierungscode geben.</p></div>
-        <button className="sbtn" onClick={() => setForm(true)}>Patient anlegen</button>
+        <div><h2>Verwaltung</h2><p className="sub">{canOnboard ? 'Patienten anlegen und App-Zugang per Aktivierungscode geben.' : 'Praxis-Konten und App-Geräte. Patienten anlegen und Codes ausgeben macht die MPA.'}</p></div>
+        {canOnboard && <button className="sbtn" onClick={() => setForm(true)}>Patient anlegen</button>}
       </div>
       {code && (
         <div className="card">
@@ -41,7 +42,7 @@ export function Verwaltung({ ctx }: { ctx: Ctx }) {
               <td><b>{p.name}</b><br /><span className="rmeta">{p.ref} · Jg. {p.birthYear}</span></td>
               {showMed && <td>{p.medication}</td>}<td>{p.doctor}<br /><span className="rmeta">{p.site}</span></td><td>{p.pharmacy}</td>
               <td>{p.devices > 0 ? <span className="pill p-ok">{p.devices} Gerät{p.devices > 1 ? 'e' : ''}</span> : p.codePending ? <span className="pill p-warn">Code offen</span> : <span className="pill p-neutral">nicht aktiviert</span>}{p.activatedAt && <><br /><span className="rmeta">seit {fmtDate(p.activatedAt)}</span></>}</td>
-              <td><div className="inline"><button className="sbtn ghost" onClick={() => issue(p)}>Neuer Code</button>{p.devices > 0 && <button className="sbtn quiet" onClick={() => revoke(p)}>Geräte abmelden</button>}</div></td>
+              <td><div className="inline">{canOnboard && <button className="sbtn ghost" onClick={() => issue(p)}>Neuer Code</button>}{p.devices > 0 && <button className="sbtn quiet" onClick={() => revoke(p)}>Geräte abmelden</button>}</div></td>
             </tr>))}
           </tbody>
         </table></div>

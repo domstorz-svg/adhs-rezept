@@ -10,12 +10,43 @@ import { HttpError } from './http.js';
 import { staffRoutes } from './routes/staff.js';
 import { patientRoutes } from './routes/patient.js';
 
+/**
+ * TRUST_PROXY: nur IP-Adressen/CIDR des eigenen Reverse-Proxys (z. B. "10.0.0.5" oder "10.0.0.0/24") oder eine Hop-Anzahl ("1").
+ * "true" vertraut jedem X-Forwarded-For – nur zulässig, wenn die App ausschliesslich über den Proxy erreichbar ist.
+ * Ohne Angabe wird X-Forwarded-For ignoriert (sonst könnte jeder seine IP fälschen und Sperren umgehen).
+ */
+export function parseTrustProxy(v: string | undefined): boolean | string[] | ((addr: string, hop: number) => boolean) {
+  const t = (v ?? '').trim();
+  if (!t || t === 'false') return false;
+  if (t === 'true') return true;
+  if (/^\d+$/.test(t)) { const n = Number(t); return (_addr: string, hop: number) => hop < n; }
+  return t.split(',').map((x) => x.trim()).filter(Boolean);
+}
+declare module 'fastify' {
+  interface FastifyInstance { routeList: { method: string; url: string }[] }
+}
+
 export async function buildApp() {
   const app = Fastify({
     logger: { level: process.env.LOG_LEVEL ?? 'info', redact: ['req.headers.authorization', 'req.headers.cookie'] },
-    trustProxy: process.env.TRUST_PROXY === 'true',
+    trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
     bodyLimit: 64 * 1024,
   });
+  // Routenliste (Tests prüfen damit, dass jede Cockpit-Route in der Rollenmatrix steht).
+  const routeList: { method: string; url: string }[] = [];
+  app.decorate('routeList', routeList);
+  app.addHook('onRoute', (r) => {
+    for (const m of [r.method].flat()) if (m !== 'HEAD') routeList.push({ method: m, url: r.url });
+  });
+  // Hinweis, falls die App hinter einem Proxy läuft, ihm aber nicht vertraut: dann teilen sich alle eine IP.
+  let warnedProxy = false;
+  app.addHook('onRequest', async (req) => {
+    if (!warnedProxy && req.headers['x-forwarded-for'] && parseTrustProxy(process.env.TRUST_PROXY) === false) {
+      warnedProxy = true;
+      req.log.warn('X-Forwarded-For erhalten, aber TRUST_PROXY ist nicht gesetzt: Sperren und Rate-Limits sehen nur die Proxy-IP.');
+    }
+  });
+  if (process.env.TRUST_PROXY === 'true') app.log.warn('TRUST_PROXY=true vertraut jedem X-Forwarded-For. Besser die Proxy-IP angeben.');
 
   await app.register(helmet, {
     contentSecurityPolicy: {

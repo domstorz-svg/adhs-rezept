@@ -5,7 +5,8 @@ import { sha256 } from './crypto.js';
 import { HttpError } from './http.js';
 
 export type Role = 'ARZT' | 'MPA' | 'LEITUNG' | 'ADMIN';
-export type StaffUser = { id: string; email: string; display_name: string; role: Role; site_id: string | null; session_id: string };
+export type StaffUser = { id: string; email: string; display_name: string; role: Role; /** Standorte, an denen die Person arbeitet; null = standortübergreifend (nur Praxisleitung und Admin). */
+  site_ids: string[] | null; session_id: string };
 
 declare module 'fastify' {
   interface FastifyRequest { staff?: StaffUser }
@@ -25,7 +26,8 @@ export async function loadSession(req: FastifyRequest, stage: 'MFA' | 'FULL') {
   const token = req.cookies[COOKIE];
   if (!token) throw new HttpError(401, 'Nicht angemeldet', 'NO_SESSION');
   const s = await one(
-    `select s.*, u.email, u.display_name, u.role, u.site_id, u.active
+    `select s.*, u.email, u.display_name, u.role, u.active,
+            (select array_agg(us.site_id order by us.site_id) from staff_user_site us where us.user_id = u.id) site_ids
        from staff_session s join staff_user u on u.id = s.user_id
       where s.token_hash = $1 and s.revoked_at is null`, [sha256(token)]);
   if (!s || !s.active) throw new HttpError(401, 'Sitzung ungültig', 'NO_SESSION');
@@ -45,7 +47,9 @@ export async function requireStaff(req: FastifyRequest) {
   if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'cockpit') throw new HttpError(403, 'CSRF-Prüfung fehlgeschlagen');
   const s = await loadSession(req, 'FULL');
   await pool.query('update staff_session set last_seen_at = now() where id = $1', [s.id]);
-  req.staff = { id: s.user_id, email: s.email, display_name: s.display_name, role: s.role, site_id: s.site_id, session_id: s.id };
+  // Fail-safe: Ärztin/MPA ohne Standort sehen keine fremden Patienten (leere Liste), nie «alle».
+  const site_ids = s.role === 'LEITUNG' || s.role === 'ADMIN' ? null : (s.site_ids ?? []);
+  req.staff = { id: s.user_id, email: s.email, display_name: s.display_name, role: s.role, site_ids, session_id: s.id };
 }
 
 export function allow(...roles: Role[]) {
