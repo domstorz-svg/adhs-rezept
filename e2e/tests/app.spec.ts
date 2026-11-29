@@ -33,6 +33,17 @@ test.describe('Patienten-App (Web-Vorschau)', () => {
     await expect(page.getByText(/0 Tage ohne Lücke/)).toHaveCount(0);
   });
 
+  test('Autopilot: einmal wählen, unter «Ich» Schwelle ändern und ausschalten', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!, { tablets: 30 });
+    await activateApp(page, p, '482913', true);
+    await page.getByRole('tab', { name: /Ich/ }).click();
+    await expect(page.getByText('An: Wenn noch 10 Tage übrig sind, liegt die Bestellung bereit.')).toBeVisible();
+    await page.getByRole('button', { name: 'Einen Tag mehr' }).click();
+    await expect(page.getByText('An: Wenn noch 11 Tage übrig sind, liegt die Bestellung bereit.')).toBeVisible();
+    await page.getByText('Ausschalten', { exact: true }).click();
+    await expect(page.getByText('Aus: Du bestellst selbst.')).toBeVisible();
+  });
+
   test('Vorrat korrigieren mit Plus/Minus, ohne Tastatur', async ({ page, baseURL }) => {
     const p = await freshPatient(baseURL!, { tablets: 20 });
     await activateApp(page, p);

@@ -82,7 +82,7 @@ export async function activationSlot() {
 }
 
 /** App aktivieren: Code → Jahrgang → PIN → PIN wiederholen. */
-export async function activateApp(page: Page, p: FreshPatient, pin = '482913') {
+export async function activateApp(page: Page, p: FreshPatient, pin = '482913', autopilot = true) {
   await activationSlot();
   await page.goto('/app/');
   await page.getByText("Los geht's").click();
@@ -93,7 +93,10 @@ export async function activateApp(page: Page, p: FreshPatient, pin = '482913') {
   await typePin(page, pin);
   await page.waitForTimeout(200);
   await typePin(page, pin);
-  await expect(page.getByText(/Dein Vorrat reicht bis|Praxis ist dran|Liegt bereit/)).toBeVisible();
+  // Einmalig: Autopilot wählen (Standard an).
+  await expect(page.getByText(/Soll die App dein Rezept/)).toBeVisible();
+  await page.getByText(autopilot ? 'Ja, so machen' : 'Lieber selbst bestellen', { exact: true }).click();
+  await expect(page.getByText(/Dein Vorrat reicht bis|Praxis ist dran|Liegt bereit|Neues Rezept/)).toBeVisible();
 }
 
 export async function typePin(page: Page, pin: string) {

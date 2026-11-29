@@ -10,6 +10,8 @@ import { requirePatient } from '../patientAuth.js';
 import { CHECKIN, CONTROL_INTERVAL_DAYS, DAY, EARLY_ORDER_DAYS, REMIND_AT_DAYS, controlDue, orderNo, supplyDays, tabletsLeft } from '../domain.js';
 import { OPEN_STATES, events, logEvent, transition } from '../orderState.js';
 import { supply } from '../supply.js';
+import { orderFlags, prepareFor, sendPrepared } from '../autopilot.js';
+import { decJson } from '../crypto.js';
 import { normCode } from './staff.js';
 
 const pinSchema = z.string().regex(/^\d{6}$/, 'PIN muss 6 Ziffern haben');
@@ -120,6 +122,8 @@ export async function patientRoutes(app: FastifyInstance) {
 
     r.get('/api/patient/home', async (req) => {
       const pid = req.patient!.patient_id;
+      // Autopilot sofort prüfen (zusätzlich zum Job), damit die vorbereitete Bestellung beim Öffnen da ist.
+      await tx((c) => prepareFor(c, pid));
       const p = await one(
         `select p.*, ph.name pharmacy, d.display_name doctor, m.id med_id, m.name med, m.dose_schema, m.tablets_per_day, m.tablets_on_hand, m.counted_at, m.pause_weekdays
            from patient p join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = p.doctor_id join medication m on m.patient_id = p.id
@@ -144,7 +148,9 @@ export async function patientRoutes(app: FastifyInstance) {
         nextAppointment: appt ? { at: appt.starts_at, minutes: appt.minutes, kind: appt.kind } : null,
         // Statusleiste der App liest dieselben Ereignisse wie das Cockpit (eine Wahrheit). Ohne Personennamen der Praxis.
         order: o ? { id: o.id, no: orderNo(o.no), status: o.status, months: o.approved_months ?? o.months, createdAt: o.created_at, updatedAt: o.updated_at,
-          events: (await events(pool, o.id)).map((e) => ({ state: e.to_state, at: e.at })) } : null,
+          events: (await events(pool, o.id)).map((e) => ({ state: e.to_state, at: e.at })), autopilot: o.autopilot,
+          prepared: o.status === 'VORBEREITET' ? { needsCheckin: o.needs_checkin, checkin: o.needs_checkin ? null : decJson(o.checkin_enc) } : null } : null,
+        autopilot: { on: p.autopilot, days: p.autopilot_days, chosen: !!p.autopilot_chosen_at },
         messages: msgs.n, unreadMessages: msgs.unread,
         reminder: rem?.remind_at ?? null,
       };
@@ -177,14 +183,13 @@ export async function patientRoutes(app: FastifyInstance) {
       }), req.body);
       const pid = req.patient!.patient_id;
       return tx(async (c) => {
-        const open = await one(`select id from rx_order where patient_id = $1 and status = any($2::order_status[])`, [pid, OPEN_STATES], c);
+        const open = await one(`select id, status from rx_order where patient_id = $1 and status = any($2::order_status[])`, [pid, OPEN_STATES], c);
+        // Liegt eine Autopilot-Bestellung bereit, wird sie mit den geänderten Antworten gesendet («Etwas ändern»).
+        if (open?.status === 'VORBEREITET') return sendPrepared(c, pid, await actorOf(req), req.ip, { checkin: { Wirkung: b.Wirkung, Nebenwirkungen: b.Nebenwirkungen, Schlaf: b.Schlaf }, months: b.months });
         if (open) throw new HttpError(409, 'Es läuft schon eine Bestellung', 'OPEN_ORDER');
         const m = await one('select * from medication where patient_id = $1', [pid], c);
         const days = supplyDays(m);
-        const flags: string[] = [];
-        if (days > EARLY_ORDER_DAYS) flags.push('FRUEH');
-        const [{ n }] = await q(`select count(*)::int n from rx_order where patient_id = $1 and created_at > now() - interval '20 days'`, [pid], c);
-        if (n > 0) flags.push('KURZ_NACH_LETZTER');
+        const flags = await orderFlags(c, pid, days);
         const o = await one(
           `insert into rx_order (patient_id, medication_id, medication_name, dose_schema, months, checkin_enc, flags, supply_days_at_order)
            values ($1,$2,$3,$4,$5,$6,$7,$8) returning id, no`,
@@ -193,6 +198,25 @@ export async function patientRoutes(app: FastifyInstance) {
         await c.query(`update reminder set done = true where patient_id = $1 and kind = 'ORDER'`, [pid]);
         await audit(c, await actorOf(req), 'order.submitted', 'rx_order', orderNo(o.no), { months: b.months, flags }, req.ip);
         return { id: o.id, no: orderNo(o.no) };
+      });
+    });
+
+    // Autopilot: «Passt, senden» – ein Tipp, gleiche Antworten wie beim letzten Mal.
+    r.post('/api/patient/orders/current/send', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) =>
+      tx(async (c) => sendPrepared(c, req.patient!.patient_id, await actorOf(req), req.ip)));
+
+    // Einstellungen: Autopilot an/aus und Schwelle (7–14 Tage).
+    r.post('/api/patient/settings', async (req) => {
+      const b = parse(z.object({ autopilot: z.boolean(), autopilotDays: z.number().int().min(7).max(14) }), req.body);
+      const pid = req.patient!.patient_id;
+      return tx(async (c) => {
+        await c.query('update patient set autopilot = $2, autopilot_days = $3, autopilot_chosen_at = now() where id = $1', [pid, b.autopilot, b.autopilotDays]);
+        if (!b.autopilot) {
+          const d = await one(`select id from rx_order where patient_id = $1 and status = 'VORBEREITET'`, [pid], c);
+          if (d) await transition(c, d.id, 'ZURUECKGEZOGEN', await actorOf(req), { reason: 'Autopilot ausgeschaltet', ip: req.ip });
+        }
+        await audit(c, await actorOf(req), 'settings.autopilot', 'patient', req.patient!.ref, { on: b.autopilot, days: b.autopilotDays }, req.ip);
+        return { ok: true };
       });
     });
 

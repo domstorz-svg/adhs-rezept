@@ -84,7 +84,7 @@ export async function events(c: Q, orderId: string) {
 export async function expireStale(c: Q, now = new Date()) {
   const rows = await q<{ id: string; status: State }>(
     `select id, status from rx_order
-      where (status = 'VORBEREITET' and created_at < $1::timestamptz - interval '48 hours')
+      where (status = 'VORBEREITET' and not autopilot and created_at < $1::timestamptz - interval '48 hours')
          or (status = 'KONTROLLE' and updated_at < $1::timestamptz - interval '30 days')`, [now], c);
   for (const r of rows) {
     await transition(c, r.id, 'VERFALLEN', { type: 'SYSTEM', label: 'Zeitablauf' }, {

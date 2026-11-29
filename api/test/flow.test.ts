@@ -48,7 +48,10 @@ test('ganzer Ablauf', async () => {
 
   r = await app.inject({ url: '/api/patient/home', headers: P });
   assert.equal(r.json().supplyDays, 9);
-  assert.equal(r.json().order.status, 'ABGEGEBEN');
+  // Autopilot (Standard an, Schwelle 10 Tage): Bei 9 Tagen liegt die Bestellung mit dem letzten Check-in bereit.
+  assert.equal(r.json().order.status, 'VORBEREITET');
+  assert.equal(r.json().order.autopilot, true);
+  assert.deepEqual(r.json().order.prepared, { needsCheckin: false, checkin: { Wirkung: 'gut', Nebenwirkungen: 'keine', Schlaf: 'gut' } });
 
   r = await app.inject({ method: 'POST', url: '/api/patient/orders', headers: P, payload: { Wirkung: 'gut', Nebenwirkungen: 'keine', Schlaf: 'gut', months: 1 } });
   assert.equal(r.statusCode, 200, r.body);
@@ -99,7 +102,7 @@ test('ganzer Ablauf', async () => {
   r = await app.inject({ url: '/api/patient/home', headers: P });
   assert.equal(r.json().supplyDays, 39);
   assert.deepEqual(r.json().order.events.map((e: any) => e.state),
-    ['GESENDET', 'FREIGEGEBEN', 'GEDRUCKT', 'UNTERSCHRIEBEN', 'VERSENDET', 'EINGETROFFEN', 'ABGEGEBEN'], 'App liest dieselben Ereignisse');
+    ['VORBEREITET', 'GESENDET', 'FREIGEGEBEN', 'GEDRUCKT', 'UNTERSCHRIEBEN', 'VERSENDET', 'EINGETROFFEN', 'ABGEGEBEN'], 'App liest dieselben Ereignisse');
 
   // Leitung sieht Kennzahlen, aber keine Freigabe-Liste
   const leitung = await staffLogin('leitung@demo.example');

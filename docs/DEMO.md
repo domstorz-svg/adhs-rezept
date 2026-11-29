@@ -30,9 +30,19 @@ Für den Rundgang gibt es den Code `DEMO-LUCA` mit Jahrgang `1991` (Luca M.) ode
 | <img src="screenshots/app-02-code.png" width="240" alt="Code eingeben"> | 2. Den **Aktivierungscode** aus der Praxis eingeben, **Weiter**. Danach den **Jahrgang** (zweites Merkmal). |
 | <img src="screenshots/app-03-pin.png" width="240" alt="PIN wählen"> | 3. Eine **6-stellige PIN** wählen und wiederholen. Zu einfache PINs (123456, 111111 …) lehnt die App ab. |
 
+| <img src="screenshots/app-03b-autopilot.png" width="240" alt="Autopilot wählen"> | 4. Einmalig: **Autopilot**. Wenn noch 10 Tage übrig sind (wählbar 7–14), liegt die Bestellung fertig bereit. **Ja, so machen** oder **Lieber selbst bestellen**; später unter **Ich** änderbar. |
+
 Der Code gilt nur einmal und 14 Tage. Nach 5 falschen Jahrgängen ist er ungültig.
 
-## 2. Patientin: Nachbestellen in 4 Fragen
+## 2. Patientin: Nachbestellen mit einem Tipp (Autopilot)
+
+| | |
+|---|---|
+| <img src="screenshots/app-04d-autopilot-bereit.png" width="240" alt="Neues Rezept vorbereitet"> | Mit `DEMO-LUCA` / `1991`: Bei 9 Tagen Vorrat liegt die Bestellung bereit, gleiches Medikament, Stammapotheke, 1 Monat, Antworten wie beim letzten Mal. **Passt, senden** genügt. **Etwas ändern** öffnet die Zusammenfassung, jede Antwort ist antippbar. Die Ärztin sieht die Bestellung erst nach dem Senden und entscheidet wie immer einzeln. |
+
+Ohne früheren Check-in (neue Patientin) fragt die App einmal die vier Fragen:
+
+## 2b. Patientin: Nachbestellen in 4 Fragen
 
 | | |
 |---|---|

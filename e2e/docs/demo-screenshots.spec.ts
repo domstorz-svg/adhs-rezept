@@ -48,7 +48,10 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await typePin(app, '2913');
   await app.waitForTimeout(300);
   await typePin(app, '482913');
-  await expect(app.getByText(/Dein Vorrat reicht bis|Praxis ist dran|Liegt bereit/)).toBeVisible();
+  await expect(app.getByText(/Soll die App dein Rezept/)).toBeVisible();
+  await shot(app, 'app-03b-autopilot');
+  await app.getByText('Ja, so machen', { exact: true }).click();
+  await expect(app.getByText(/Dein Vorrat reicht bis/)).toBeVisible();
   await app.waitForTimeout(400);
   await shot(app, 'app-04-heute');
 
@@ -139,6 +142,23 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await shot(app, 'app-13-ich');
   await appCtx.close();
 
+  // Autopilot: Luca hat 9 Tage Vorrat und einen früheren Check-in → fertig vorbereitet, ein Tipp.
+  const luCtx = await browser.newContext({ ...phone, locale: 'de-CH', timezoneId: 'Europe/Zurich', reducedMotion: 'reduce' });
+  const lu = await luCtx.newPage();
+  await lu.goto('/app/');
+  await lu.getByText("Los geht's").click();
+  await lu.getByLabel('Aktivierungscode').fill('DEMO-LUCA');
+  await lu.getByText('Weiter').click();
+  await lu.getByLabel('Jahrgang').fill('1991');
+  await lu.getByText('Weiter').click();
+  await typePin(lu, '482913');
+  await lu.waitForTimeout(300);
+  await typePin(lu, '482913');
+  await lu.getByText('Ja, so machen', { exact: true }).click();
+  await expect(lu.getByText('Passt, senden')).toBeVisible();
+  await shot(lu, 'app-04d-autopilot-bereit');
+  await luCtx.close();
+
   // Wöchentliche Mini-Frage: Elena (Demo-Code) hat seit 8 Tagen nicht gezählt.
   const elCtx = await browser.newContext({ ...phone, locale: 'de-CH', timezoneId: 'Europe/Zurich', reducedMotion: 'reduce' });
   const el = await elCtx.newPage();
@@ -151,6 +171,7 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await typePin(el, '482913');
   await el.waitForTimeout(300);
   await typePin(el, '482913');
+  await el.getByText('Ja, so machen', { exact: true }).click();
   await expect(el.getByText(/Stimmt es noch\?/)).toBeVisible();
   await shot(el, 'app-04b-stimmt-es-noch', true);
   await el.getByText('Korrigieren', { exact: true }).click();

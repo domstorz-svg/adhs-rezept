@@ -5,7 +5,7 @@ import { C, F } from './theme';
 import { Big, Card, Check, Chip, Cta, Dots, Pills, T, Tile, Track, Whose } from './ui';
 
 type Tab = 'home' | 'termine' | 'nachrichten' | 'profil';
-type View_ = { kind: 'tab' } | { kind: 'flow' } | { kind: 'sent' } | { kind: 'picked'; until: string; streak: number };
+type View_ = { kind: 'tab' } | { kind: 'flow'; initial?: Record<string, string> } | { kind: 'sent' } | { kind: 'picked'; until: string; streak: number };
 
 const Q = [
   { k: 'Wirkung', t: ['Wie ', 'wirkt', ' dein Medikament gerade?'], o: [['gut', 'Ich komme gut durch den Tag'], ['mittel', 'Hält nicht ganz an'], ['schwach', 'Merke kaum etwas']] },
@@ -31,21 +31,23 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
   return (
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={m.scroll} keyboardShouldPersistTaps="handled">
-        {view.kind === 'flow' && home && <Flow home={home} onCancel={() => setView({ kind: 'tab' })} onSent={() => { setView({ kind: 'sent' }); load(); }} toast={toast} />}
+        {view.kind === 'tab' && home && !home.autopilot.chosen && <AutopilotSetup home={home} reload={load} toast={toast} />}
+        {view.kind === 'flow' && home && <Flow home={home} initial={view.initial} onCancel={() => setView({ kind: 'tab' })} onSent={() => { setView({ kind: 'sent' }); load(); }} toast={toast} />}
         {view.kind === 'sent' && (
           <Done title={<>Gesendet. <Text style={{ color: C.sun }}>Fertig.</Text></>} text="Du musst jetzt nichts mehr tun. Wir melden uns, sobald es weitergeht." onHome={() => go('home')} />
         )}
         {view.kind === 'picked' && (
           <Done title={<>Vorrat bis <Text style={{ color: C.sun }}>{fmtShort(view.until)}</Text></>} text={`${view.streak} Tage ohne Versorgungslücke. Wir erinnern dich rechtzeitig an die nächste Bestellung.`} onHome={() => go('home')} />
         )}
-        {view.kind === 'tab' && tab === 'home' && home && <HomeTab home={home} reload={load} go={go} toast={toast}
-          onStart={() => setView({ kind: 'flow' })}
+        {view.kind === 'tab' && home?.autopilot.chosen && tab === 'home' && <HomeTab home={home} reload={load} go={go} toast={toast}
+          onStart={(initial) => setView({ kind: 'flow', initial })}
+          onSent={() => { setView({ kind: 'sent' }); load(); }}
           onPicked={async () => { const h = await api<Home>('/home'); setHome(h); setView({ kind: 'picked', until: h.supplyUntil, streak: h.streakDays }); }} />}
         {view.kind === 'tab' && tab === 'termine' && <Termine home={home} reload={load} toast={toast} />}
         {view.kind === 'tab' && tab === 'nachrichten' && <Nachrichten reload={load} toast={toast} />}
         {view.kind === 'tab' && tab === 'profil' && home && <Profil home={home} reload={load} onLogout={onLogout} toast={toast} />}
       </ScrollView>
-      {view.kind === 'tab' && (
+      {view.kind === 'tab' && home?.autopilot.chosen && (
         <View style={m.tabbar} accessibilityRole="tablist">
           {([['home', 'Heute', '◷'], ['termine', 'Termine', '▦'], ['nachrichten', 'Nachrichten', '✉'], ['profil', 'Ich', '◉']] as const).map(([k, label, icon]) => (
             <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} onPress={() => go(k)} style={m.tabBtn}>
@@ -61,7 +63,7 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
   );
 }
 
-function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; reload: () => void; go: (t: Tab) => void; onStart: () => void; onPicked: () => void; toast: (t: string) => void }) {
+function HomeTab({ home, reload, go, onStart, onPicked, onSent, toast }: { home: Home; reload: () => void; go: (t: Tab) => void; onSent: () => void; onStart: (initial?: Record<string, string>) => void; onPicked: () => void; toast: (t: string) => void }) {
   const o = home.order;
   const low = home.supplyDays <= home.remindAtDays;
   const later = async (preset: 'today18' | 'tomorrow08') => {
@@ -70,8 +72,34 @@ function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; r
   };
   const pickup = async () => { try { await api('/orders/current/pickup', {}); onPicked(); } catch (e) { toast((e as ApiError).message); } };
 
+  const [sending, setSending] = useState(false);
+  const sendPrepared = async () => {
+    if (sending) return;
+    setSending(true);
+    try { await api('/orders/current/send', {}); onSent(); } catch (e) { toast((e as ApiError).message); reload(); } finally { setSending(false); }
+  };
   let card;
-  if (!o || ['ABGEGEBEN', 'ABGELEHNT', 'ZURUECKGEZOGEN', 'VERFALLEN', 'VORBEREITET'].includes(o.status)) {
+  if (o?.status === 'VORBEREITET' && o.prepared && !o.prepared.needsCheckin) {
+    // Autopilot: fertig vorbereitet, ein Tipp genügt (G7 Vorbelegung, G2 nichts merken).
+    const prev = o.prepared.checkin ?? {};
+    card = (
+      <Card>
+        <Whose you label="Du bist dran · 1 Tipp" />
+        <Big>Neues Rezept <Text style={{ color: C.forest3 }}>vorbereitet</Text></Big>
+        <T style={m.hint}>{home.medication.name} wie bisher, {home.pharmacy}. Noch {home.supplyDays} Tage Vorrat, bis {fmtShort(home.supplyUntil)}</T>
+        <Pills days={home.supplyDays} low />
+        <Cta sun label={sending ? 'Wird gesendet …' : 'Passt, senden'} hint="an deine Ärztin" onPress={sendPrepared} disabled={sending} />
+        <Pressable accessibilityRole="button" onPress={() => onStart({ ...prev, Menge: o.months === 3 ? '3 Monate' : '1 Monat' })} style={m.linkBtn}>
+          <T style={m.link}>Etwas ändern</T>
+        </Pressable>
+        <View style={m.later}>
+          <T style={m.capText}>{home.reminder ? `Erinnerung ${fmtShort(home.reminder)} ${fmtTime(home.reminder)}` : 'Nicht jetzt?'}</T>
+          <Chip label="Heute 18:00" onPress={() => later('today18')} />
+          <Chip label="Morgen früh" onPress={() => later('tomorrow08')} />
+        </View>
+      </Card>
+    );
+  } else if (!o || ['ABGEGEBEN', 'ABGELEHNT', 'ZURUECKGEZOGEN', 'VERFALLEN', 'VORBEREITET'].includes(o.status)) {
     card = (
       <Card>
         <Whose you={low} label={low ? 'Du bist dran' : 'Alles im Lot'} />
@@ -79,7 +107,7 @@ function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; r
         <Big>Dein Vorrat reicht bis <Text style={{ color: C.forest3 }}>{home.supplyUncertainDays > 0 ? 'etwa ' : ''}{fmtShort(home.supplyUntil)}</Text></Big>
         <Pills days={home.supplyDays} low={low} />
         <View style={m.cap}><T style={m.capText}>{home.supplyDays} Tage · {home.medication.tabletsLeft} Tabletten</T><T style={m.capText}>{home.medication.name.split(' ')[0]}</T></View>
-        {low && <Cta label="Nachbestellen" hint={`${Q.length} kurze Fragen`} onPress={onStart} />}
+        {(low || o?.status === 'VORBEREITET') && <Cta label="Nachbestellen" hint={`${Q.length} kurze Fragen`} onPress={() => onStart()} />}
         {low && (
           <View style={m.later}>
             <T style={m.capText}>{home.reminder ? `Erinnerung ${fmtShort(home.reminder)} ${fmtTime(home.reminder)}` : 'Nicht jetzt?'}</T>
@@ -181,14 +209,47 @@ export function Stepper({ value, onChange }: { value: number; onChange: (n: numb
   );
 }
 
+/** Einmalig nach der Aktivierung: Autopilot wählen (Standard an, Schwelle 7–14 Tage). */
+function AutopilotSetup({ home, reload, toast }: { home: Home; reload: () => void; toast: (t: string) => void }) {
+  const [days, setDays] = useState(home.autopilot.days);
+  const choose = async (on: boolean) => {
+    try { await api('/settings', { autopilot: on, autopilotDays: days }); reload(); } catch (e) { toast((e as ApiError).message); }
+  };
+  return (
+    <View style={{ gap: 16, paddingTop: 12 }}>
+      <Text accessibilityRole="header" style={m.q}>Soll die App dein Rezept <Text style={{ fontFamily: F.displayBold, color: C.sun }}>vorbereiten?</Text></Text>
+      <T style={{ color: C.mutedD }}>Wenn noch {days} Tage übrig sind, liegt die Bestellung fertig bereit. Du bestätigst mit einem Tipp. Deine Ärztin entscheidet wie immer selbst.</T>
+      <Card>
+        <T style={m.lbl}>Vorbereiten, wenn noch so viele Tage übrig sind</T>
+        <DayStepper value={days} onChange={setDays} />
+      </Card>
+      <Cta sun label="Ja, so machen" hint="empfohlen" onPress={() => choose(true)} />
+      <Pressable accessibilityRole="button" onPress={() => choose(false)} style={m.linkBtn}><T style={[m.link, { color: '#fff' }]}>Lieber selbst bestellen</T></Pressable>
+      <T style={{ color: C.mutedD, fontSize: 14 }}>Jederzeit änderbar unter «Ich».</T>
+    </View>
+  );
+}
+
+/** Schwelle 7–14 Tage mit grossen Plus/Minus-Knöpfen. */
+function DayStepper({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, justifyContent: 'center' }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Einen Tag weniger" disabled={value <= 7} onPress={() => onChange(Math.max(7, value - 1))} style={[m.stepBtn, value <= 7 && { opacity: 0.4 }]}><Text style={m.stepBtnTxt}>−</Text></Pressable>
+      <Text accessibilityLabel={`${value} Tage`} style={[m.q, { color: C.ink, minWidth: 110, textAlign: 'center' }]}>{value} Tage</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Einen Tag mehr" disabled={value >= 14} onPress={() => onChange(Math.min(14, value + 1))} style={[m.stepBtn, value >= 14 && { opacity: 0.4 }]}><Text style={m.stepBtnTxt}>+</Text></Pressable>
+    </View>
+  );
+}
+
 function greeting() {
   const h = Number(fmtTime(new Date()).slice(0, 2));
   return h < 11 ? 'Guten Morgen' : h < 17 ? 'Hallo' : 'Guten Abend';
 }
 
-function Flow({ home, onCancel, onSent, toast }: { home: Home; onCancel: () => void; onSent: () => void; toast: (t: string) => void }) {
-  const [step, setStep] = useState(0);
-  const [draft, setDraft] = useState<Record<string, string>>({});
+function Flow({ home, initial, onCancel, onSent, toast }: { home: Home; initial?: Record<string, string>; onCancel: () => void; onSent: () => void; toast: (t: string) => void }) {
+  // «Etwas ändern» beim Autopiloten: Antworten vorbelegt, direkt die Zusammenfassung (jede Zeile antippbar).
+  const [step, setStep] = useState(initial ? Q.length : 0);
+  const [draft, setDraft] = useState<Record<string, string>>(initial ?? {});
   const [busy, setBusy] = useState(false);
   const advancing = useRef(false); // Doppeltipp darf keine Frage überspringen
   const editing = useRef(false); // aus der Zusammenfassung geändert: danach direkt zurück dorthin
@@ -332,6 +393,21 @@ function Nachrichten({ reload, toast }: { reload: () => void; toast: (t: string)
   );
 }
 
+function AutopilotSettings({ home, reload, toast }: { home: Home; reload: () => void; toast: (t: string) => void }) {
+  const save = async (on: boolean, days: number) => {
+    try { await api('/settings', { autopilot: on, autopilotDays: days }); toast(on ? `Autopilot an: bei ${days} Tagen liegt alles bereit.` : 'Autopilot aus. Du bestellst selbst.'); reload(); }
+    catch (e) { toast((e as ApiError).message); }
+  };
+  return (
+    <Card>
+      <T style={m.lbl}>Autopilot</T>
+      <T style={m.hint}>{home.autopilot.on ? `An: Wenn noch ${home.autopilot.days} Tage übrig sind, liegt die Bestellung bereit.` : 'Aus: Du bestellst selbst.'}</T>
+      {home.autopilot.on && <DayStepper value={home.autopilot.days} onChange={(d) => save(true, d)} />}
+      <Cta label={home.autopilot.on ? 'Ausschalten' : 'Einschalten'} onPress={() => save(!home.autopilot.on, home.autopilot.days)} />
+    </Card>
+  );
+}
+
 type Dev = { id: string; name: string; created_at: string; last_seen_at: string | null; current: boolean };
 function Profil({ home, reload, onLogout, toast }: { home: Home; reload: () => void; onLogout: () => void; toast: (t: string) => void }) {
   const [devices, setDevices] = useState<Dev[]>([]);
@@ -350,6 +426,7 @@ function Profil({ home, reload, onLogout, toast }: { home: Home; reload: () => v
         <Big>{home.medication.name}</Big>
         <T style={m.hint}>{home.medication.dose}{home.medication.pauseWeekdays.length ? ` · Pause: ${home.medication.pauseWeekdays.map((d) => ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d]).join(', ')}` : ''} · Ärztin: {home.doctor} · Apotheke: {home.pharmacy}</T>
       </Card>
+      <AutopilotSettings home={home} reload={reload} toast={toast} />
       <Card>
         <T style={m.lbl}>Vorrat stimmt nicht?</T>
         <T style={m.hint}>Zähl kurz nach. Die App rechnet mit {home.medication.tabletsLeft} Tabletten.</T>
@@ -396,6 +473,8 @@ const m = StyleSheet.create({
   lbl: { fontFamily: F.textSemi, fontSize: 14, color: C.muted, letterSpacing: 0.3 },
   compose: { gap: 10 },
   composeInput: { borderWidth: 1, borderColor: C.lineD, borderRadius: 18, padding: 14, color: '#fff', fontFamily: F.text, fontSize: 16, minHeight: 80, textAlignVertical: 'top' },
+  linkBtn: { alignSelf: 'center', minHeight: 48, justifyContent: 'center', paddingHorizontal: 12 },
+  link: { fontFamily: F.textSemi, color: C.forest3, textDecorationLine: 'underline', fontSize: 16 },
   stepBtn: { width: 56, height: 56, borderRadius: 28, borderWidth: 1, borderColor: C.line, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   stepBtnTxt: { fontFamily: F.textSemi, fontSize: 28, color: C.ink, marginTop: -2 },
   msg: { borderWidth: 1, borderColor: C.lineD, borderRadius: 18, padding: 14, gap: 6 },
