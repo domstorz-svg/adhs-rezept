@@ -86,12 +86,17 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   // 5) Ärztin: Fokus-Freigabe
   const doc = await cockpit(browser, /Keller/);
   await expect(doc.getByRole('heading', { name: 'Freigaben' })).toBeVisible();
-  await doc.getByRole('button', { name: 'Liste' }).click();
-  await expect(doc.locator('.list')).toBeVisible();
-  await shot(doc, 'cockpit-02-freigaben-liste');
-  await doc.getByRole('button', { name: /Mia S\./ }).first().click();
+  await doc.getByRole('button', { name: /Routine-Stapel/ }).click();
+  await expect(doc.getByRole('table', { name: 'Routine-Stapel' })).toBeVisible();
+  await shot(doc, 'cockpit-02-routine-stapel');
+  await doc.getByRole('button', { name: 'Fokus' }).click();
+  await doc.getByRole('navigation', { name: 'Warteschlange' }).getByRole('button', { name: /Mia S\./ }).first().click();
   await expect(doc.locator('.fname')).toHaveText(name);
   await shot(doc, 'cockpit-03-fokus');
+  await doc.keyboard.press('ControlOrMeta+k');
+  await doc.getByRole('textbox', { name: 'Suchen', exact: true }).fill('Lea');
+  await shot(doc, 'cockpit-03b-suchen');
+  await doc.keyboard.press('Escape');
   await doc.keyboard.press('f');
   await expect(doc.locator('.undo')).toBeVisible();
   await shot(doc, 'cockpit-04-rueckgaengig');

@@ -40,7 +40,7 @@ export const SHIPPING_STATES: readonly State[] = ['FREIGEGEBEN', 'GEDRUCKT', 'UN
 export const canTransition = (from: State, to: State) => TRANSITIONS[from].includes(to);
 
 /** Spalten, die ein Übergang zusätzlich setzen darf (Werte als Parameter, Namen nur aus dieser Liste). */
-const SETTABLE = ['approved_months', 'decided_by', 'decided_at', 'reject_reason_enc', 'rx_form_no', 'shipped_by', 'shipped_at', 'ready_at', 'picked_up_at', 'printed_by', 'printed_at', 'signed_by', 'signed_at', 'flags'] as const;
+const SETTABLE = ['decision_ms', 'decision_lane', 'approved_months', 'decided_by', 'decided_at', 'reject_reason_enc', 'rx_form_no', 'shipped_by', 'shipped_at', 'ready_at', 'picked_up_at', 'printed_by', 'printed_at', 'signed_by', 'signed_at', 'flags'] as const;
 type Settable = (typeof SETTABLE)[number];
 
 export type TransitionOpts = {

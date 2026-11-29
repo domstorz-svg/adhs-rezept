@@ -9,10 +9,10 @@ import { Protokoll } from './pages/Protokoll';
 import { Auswertung, Btm } from './pages/Auswertung';
 import { Verwaltung } from './pages/Verwaltung';
 
-export type Ctx = { me: Me; toast: (t: string) => void; refreshCounts: () => void };
+export type Ctx = { me: Me; toast: (t: string) => void; refreshCounts: () => void; go: (page: PageKey) => void; pages: PageKey[] };
 
-type PageKey = 'freigabe' | 'versand' | 'recall' | 'nachrichten' | 'btm' | 'protokoll' | 'auswertung' | 'verwaltung';
-const PAGES: Record<PageKey, { label: string; count?: 'freigabe' | 'versand' | 'recall' | 'nachrichten' }> = {
+export type PageKey = 'freigabe' | 'versand' | 'recall' | 'nachrichten' | 'btm' | 'protokoll' | 'auswertung' | 'verwaltung';
+export const PAGES: Record<PageKey, { label: string; count?: 'freigabe' | 'versand' | 'recall' | 'nachrichten' }> = {
   freigabe: { label: 'Freigaben', count: 'freigabe' },
   versand: { label: 'Versand', count: 'versand' },
   recall: { label: 'Kontrollen', count: 'recall' },
@@ -80,7 +80,7 @@ export function App() {
   if (!me) return <><DemoBar /><Login notice={lostMsg} onDone={() => { setLostMsg(null); loadMe(); }} /></>;
   if (printId) return <><DemoBar /><PrintSheet id={printId} /></>;
 
-  const ctx: Ctx = { me, toast, refreshCounts };
+  const ctx: Ctx = { me, toast, refreshCounts, go: setPage, pages: BY_ROLE[me.role] };
   const logout = async () => { await post('/auth/logout').catch(() => {}); setMe(null); };
 
   return (

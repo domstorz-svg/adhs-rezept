@@ -60,6 +60,10 @@ export async function seed() {
     const marc = await patient({ name: 'Marc T.', born: 1994, site: A, pharmacy: see, doctor: keller, med: 'Lisdexamfetamin 30 mg', dose: '1-0-0', supply: 5, control: 88, streak: 95, pauses: [0, 6] }); // Wochenende ohne
     const elena = await patient({ name: 'Elena F.', born: 2001, site: B, pharmacy: rot, doctor: huber, med: 'Methylphenidat ret. 27 mg', dose: '1-0-0', supply: 20, control: 205, streak: 30, code: DEMO_CODES.elena, countedDaysAgo: 8 }); // zeigt «Stimmt es noch?»
 
+    // Zwei Routine-Fälle für den Routine-Stapel: gleiches Medikament wie zuletzt, Check-in unauffällig, Kontrolle nicht fällig.
+    const tim = await patient({ name: 'Tim W.', born: 1989, site: A, pharmacy: see, doctor: keller, med: 'Methylphenidat ret. 18 mg', dose: '1-0-0', supply: 9, control: 60, streak: 300 });
+    const lea = await patient({ name: 'Lea H.', born: 1996, site: A, pharmacy: bahnhof, doctor: keller, med: 'Lisdexamfetamin 40 mg', dose: '1-0-0', supply: 11, control: 30, streak: 150 });
+
     const order = async (x: { no: number; pt: any; at: number; status: State; checkin: object; months: number; supplyAt: number; decided?: number; form?: string; shipped?: number; ready?: number; picked?: number; flags?: string[] }) => {
       await c.query(
         `insert into rx_order (no, patient_id, medication_id, medication_name, dose_schema, months, approved_months, status, checkin_enc, flags, supply_days_at_order, created_at, updated_at, decided_by, decided_at, rx_form_no, shipped_at, ready_at, picked_up_at)
@@ -98,7 +102,11 @@ export async function seed() {
     await order({ no: 2038, pt: nina, at: 0.1, status: 'GESENDET', checkin: good, months: 1, supplyAt: 3 });
     await order({ no: 2039, pt: jonas, at: 0.4, status: 'GESENDET', checkin: { Wirkung: 'mittel', Nebenwirkungen: 'weniger Appetit', Schlaf: 'mittel' }, months: 1, supplyAt: 6 });
     await order({ no: 2040, pt: marc, at: 0.9, status: 'GESENDET', checkin: good, months: 3, supplyAt: 6 });
-    await c.query(`select setval('order_no', 2040)`);
+    await order({ no: 2030, pt: tim, at: 31, status: 'ABGEGEBEN', checkin: good, months: 1, supplyAt: 9, decided: 30.9, form: 'ZH 0481 2262', shipped: 30.5, ready: 29, picked: 29 });
+    await order({ no: 2031, pt: lea, at: 29, status: 'ABGEGEBEN', checkin: good, months: 1, supplyAt: 11, decided: 28.9, form: 'ZH 0481 2263', shipped: 28.5, ready: 27, picked: 27 });
+    await order({ no: 2041, pt: tim, at: 0.3, status: 'GESENDET', checkin: good, months: 1, supplyAt: 9 });
+    await order({ no: 2042, pt: lea, at: 0.2, status: 'GESENDET', checkin: good, months: 1, supplyAt: 11 });
+    await c.query(`select setval('order_no', 2042)`);
 
     // Freie Video-Kontrollen der nächsten zwei Wochen (Schweizer Zeit = UTC+1)
     for (const doc of [keller, huber]) {

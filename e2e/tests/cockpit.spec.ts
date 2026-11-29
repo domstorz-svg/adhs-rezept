@@ -11,10 +11,12 @@ test.describe('Praxis-Cockpit', () => {
 
     await staffLogin(page, /Keller/);
     await expect(page.getByRole('heading', { name: 'Freigaben' })).toBeVisible();
-    // Dringendste zuerst: 2 Tabletten Vorrat liegt vorne oder gleichauf; gezielt per Liste öffnen.
-    await page.getByRole('button', { name: 'Liste' }).click();
-    await page.getByRole('button', { name: new RegExp(p.name.replace('.', '\\.')) }).click();
+    // Warteschlange nach Ampel: 2 Tabletten → Notfall, mit Grund.
+    const queue = page.getByRole('navigation', { name: 'Warteschlange' });
+    await expect(queue.locator('.qlane').first()).toContainText('Notfall');
+    await queue.getByRole('button', { name: new RegExp(p.name.replace('.', '\\.')) }).click();
     await expect(page.locator('.fname')).toHaveText(p.name);
+    await expect(page.locator('.why')).toContainText(/Vorrat reicht nur noch \d Tage?/);
 
     await page.keyboard.press('f');
     await expect(page.locator('.undo')).toContainText(`${p.name}: wird freigegeben`);
@@ -27,6 +29,40 @@ test.describe('Praxis-Cockpit', () => {
     await page.keyboard.press('f');
     await expect(page.getByRole('status').filter({ hasText: `${p.name}: freigegeben` })).toBeVisible({ timeout: 8_000 });
     expect(posts).toHaveLength(1);
+  });
+
+  test('Ärztin: Routine-Stapel mit Einzelfreigabe pro Zeile, ⌘K und Nachricht mit N', async ({ page }) => {
+    const posts: string[] = [];
+    page.on('request', (r) => { if (r.method() === 'POST' && /\/orders\/[^/]+\/approve$/.test(r.url())) posts.push(r.url()); });
+    await staffLogin(page, /Keller/);
+    await page.getByRole('button', { name: /Routine-Stapel/ }).click();
+    const stack = page.getByRole('table', { name: 'Routine-Stapel' });
+    await expect(stack).toBeVisible(); // Demo: Tim W. und Lea H.
+    const rows = stack.locator('tbody tr');
+    const n = await rows.count();
+    expect(n).toBeGreaterThan(0);
+    // Jede Zeile einzeln: F gibt genau die gewählte Zeile frei (hier mit Rückgängig, damit die Demo-Daten bleiben).
+    const first = (await rows.first().locator('b').first().textContent())!;
+    await expect(rows.first()).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('f');
+    await expect(page.locator('.undo')).toContainText(`${first}: wird freigegeben`);
+    await expect(rows).toHaveCount(n - 1);
+    await page.keyboard.press('z');
+    await expect(rows).toHaveCount(n);
+    await page.waitForTimeout(5_500);
+    expect(posts, 'nach Rückgängig nichts gesendet').toHaveLength(0);
+    await expect(page.getByRole('button', { name: /alle freigeben/i })).toHaveCount(0);
+    // N: Nachricht ohne die Strasse zu verlassen
+    await page.keyboard.press('n');
+    await expect(page.getByRole('dialog', { name: `Nachricht an ${first}` })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ControlOrMeta+k');
+    const pal = page.getByRole('dialog', { name: 'Suchen und springen' });
+    await expect(pal).toBeVisible();
+    await pal.getByLabel('Suchen').fill('Fokus');
+    await page.keyboard.press('Enter');
+    await expect(pal).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Fokus' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('Praxisleitung: nur Kennzahlen, BtM pseudonymisiert, Protokoll intakt', async ({ page }) => {

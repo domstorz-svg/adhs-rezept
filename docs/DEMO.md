@@ -68,15 +68,17 @@ Im Cockpit als **Dr. med. A. Keller** (`keller@demo.example`) anmelden.
 <img src="screenshots/cockpit-01-login.png" width="640" alt="Anmeldung mit Demo-Konten">
 
 1. Demo-Konto **Dr. med. A. Keller** anklicken, **Weiter**, dann **«Demo: Code ohne App anzeigen»** und **Anmelden**.
-2. **Freigaben** öffnet sich. Die Bestellungen sind nach Restvorrat sortiert, die dringendste kommt zuerst. Mit **Liste** sieht man alle auf einen Blick:
+2. **Freigaben** öffnet sich als **Fokus-Strasse**: links die Warteschlange nach Ampel (**Notfall** ≤ 3 Tage oder Notfall-Knopf, **Auffälligkeit**, **Routine**), in der Mitte genau eine Entscheidung, rechts nur Kontext, der die Entscheidung ändert. **Warum steht das oben?** nennt die Gründe, deterministisch und nachvollziehbar.
 
-   <img src="screenshots/cockpit-02-freigaben-liste.png" width="640" alt="Freigaben als Liste">
+   <img src="screenshots/cockpit-03-fokus.png" width="640" alt="Fokus-Strasse">
 
-3. Eine Bestellung antippen. Die **Fokus-Karte** zeigt nur, was für die Entscheidung zählt: Restvorrat, Check-in (Auffälliges ist markiert), letzte Kontrolle, Hinweise wie «Frühe Bestellung».
+3. **Routine-Stapel**: Fälle ohne jede Auffälligkeit (gleiches Medikament und Dosis, Check-in unauffällig, Kontrolle nicht fällig, Intervall normal) als Tabelle. Jede Zeile wird einzeln mit **F** freigegeben, ↑/↓ wählt die Zeile. Es gibt bewusst keinen Knopf «alle freigeben». In der Demo: Tim W. und Lea H.
 
-   <img src="screenshots/cockpit-03-fokus.png" width="640" alt="Fokus-Karte">
+   <img src="screenshots/cockpit-02-routine-stapel.png" width="640" alt="Routine-Stapel">
 
-4. **Freigeben** (Taste **F**). 5 Sekunden lang lässt sich das mit **Rückgängig** (Taste **Z** oder **Esc**) zurücknehmen, erst dann wird gesendet. **K** verlangt eine Kontrolle, **→** schiebt die Bestellung nach hinten.
+4. Tasten: **F** freigeben, **K** Kontrolle verlangen, **N** Nachricht an den Patienten, **→** später, **Z** rückgängig (5 Sekunden, erst dann wird gesendet), **⌘K** bzw. **Strg+K** sucht Patient, Bestellnummer oder Bereich. Die Strasse merkt sich die Position. Die Zeit vom Anzeigen bis zur Entscheidung wird gemessen (Ziel: Routine unter 15 Sekunden).
+
+   <img src="screenshots/cockpit-03b-suchen.png" width="640" alt="Suchen mit Befehlstaste K">
 
    <img src="screenshots/cockpit-04-rueckgaengig.png" width="640" alt="Rückgängig-Leiste">
 
