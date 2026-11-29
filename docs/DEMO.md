@@ -1,0 +1,133 @@
+# Demo: Klick-Anleitung
+
+Ein Rundgang durch den ganzen Ablauf in etwa 10 Minuten: Eine Patientin bestellt in der App nach, die Ärztin gibt im Cockpit frei, die MPA versendet das Rezept, die Patientin holt ab. Danach kommen Praxisleitung und Admin dran.
+
+> Nur erfundene Beispieldaten. Keine echten Namen oder Gesundheitsdaten eingeben.
+
+## Vorbereitung
+
+```bash
+npm run demo:reset          # frische Demo-Daten (löscht nur die Demo-Datenbank)
+# oder beim ersten Mal: docker compose up --build
+```
+
+- **Praxis-Cockpit**: <http://localhost:8080>
+- **Patienten-App** (Web-Vorschau): <http://localhost:8080/app/>. Am besten in einem schmalen Fenster oder in der Handy-Ansicht der Entwicklertools (z. B. Pixel 7).
+- Passwort für alle Praxis-Konten: `Demo-Praxis-2026`. Ein Klick auf ein Demo-Konto füllt E-Mail und Passwort aus.
+- Zwei-Faktor: Im Demo-Modus zeigt «Demo: Code ohne App anzeigen» den Code an. Jeder Code gilt nur einmal. Meldet sich dieselbe Person innert 30 Sekunden nochmals an, erscheint «Bitte 30 Sekunden warten».
+
+Tipp: Cockpit und App in zwei Fenstern nebeneinander öffnen. Die App aktualisiert sich alle paar Sekunden von selbst.
+
+---
+
+## 1. Patientin: App aktivieren
+
+Für den Rundgang gibt es den Code `DEMO-LUCA` mit Jahrgang `1991` (Luca M.) oder `DEMO-ELENA` mit `2001`. Einen eigenen Code erzeugt die MPA im Cockpit unter **Verwaltung → Patient anlegen** (z. B. als `rossi@demo.example`).
+
+| | |
+|---|---|
+| <img src="screenshots/app-01-start.png" width="240" alt="Startseite der App"> | 1. <http://localhost:8080/app/> öffnen, **Los geht's** antippen. |
+| <img src="screenshots/app-02-code.png" width="240" alt="Code eingeben"> | 2. Den **Aktivierungscode** aus der Praxis eingeben, **Weiter**. Danach den **Jahrgang** (zweites Merkmal). |
+| <img src="screenshots/app-03-pin.png" width="240" alt="PIN wählen"> | 3. Eine **6-stellige PIN** wählen und wiederholen. Zu einfache PINs (123456, 111111 …) lehnt die App ab. |
+
+Der Code gilt nur einmal und 14 Tage. Nach 5 falschen Jahrgängen ist er ungültig.
+
+## 2. Patientin: Nachbestellen in 4 Fragen
+
+| | |
+|---|---|
+| <img src="screenshots/app-04-heute.png" width="240" alt="Heute-Karte mit Tablettenreihe"> | **Heute**: Die Tablettenreihe zeigt den Vorrat als Bild. Bei wenig Vorrat steht oben **«Du bist dran»**. **Nachbestellen** antippen. «Nicht jetzt?» stellt eine Erinnerung für heute 18:00 oder morgen früh. |
+| <img src="screenshots/app-05-frage1.png" width="240" alt="Frage 1 von 4"> | Eine Frage pro Bildschirm, **«Frage 1 von 4»** oben rechts. Ein Tipp auf eine Antwort genügt, es geht von selbst weiter. Ein versehentlicher Doppeltipp überspringt keine Frage. |
+| <img src="screenshots/app-06-zusammenfassung.png" width="240" alt="Zusammenfassung"> | **Alles richtig?** Eine Antwort antippen, um sie zu ändern. Danach geht es direkt hierher zurück. **Senden**. |
+| <img src="screenshots/app-07-gesendet.png" width="240" alt="Gesendet"> | **«Gesendet. Fertig.»** Mehr muss die Patientin nicht tun. |
+| <img src="screenshots/app-08-status-aerztin.png" width="240" alt="Status Ärztin"> | Die Karte zeigt jetzt **«Praxis ist dran»**, die Status-Leiste (Gesendet → Ärztin → Unterwegs → Bereit) und wann gesendet wurde. |
+
+## 3. Ärztin: Freigeben im Fokus-Modus
+
+Im Cockpit als **Dr. med. A. Keller** (`keller@demo.example`) anmelden.
+
+<img src="screenshots/cockpit-01-login.png" width="640" alt="Anmeldung mit Demo-Konten">
+
+1. Demo-Konto **Dr. med. A. Keller** anklicken, **Weiter**, dann **«Demo: Code ohne App anzeigen»** und **Anmelden**.
+2. **Freigaben** öffnet sich. Die Bestellungen sind nach Restvorrat sortiert, die dringendste kommt zuerst. Mit **Liste** sieht man alle auf einen Blick:
+
+   <img src="screenshots/cockpit-02-freigaben-liste.png" width="640" alt="Freigaben als Liste">
+
+3. Eine Bestellung antippen. Die **Fokus-Karte** zeigt nur, was für die Entscheidung zählt: Restvorrat, Check-in (Auffälliges ist markiert), letzte Kontrolle, Hinweise wie «Frühe Bestellung».
+
+   <img src="screenshots/cockpit-03-fokus.png" width="640" alt="Fokus-Karte">
+
+4. **Freigeben** (Taste **F**). 5 Sekunden lang lässt sich das mit **Rückgängig** (Taste **Z** oder **Esc**) zurücknehmen, erst dann wird gesendet. **K** verlangt eine Kontrolle, **→** schiebt die Bestellung nach hinten.
+
+   <img src="screenshots/cockpit-04-rueckgaengig.png" width="640" alt="Rückgängig-Leiste">
+
+5. 3-Monats-Bestellungen fragen nach, ob die Begründung in der Krankengeschichte steht. **Ablehnen** schickt der Patientin eine Nachricht.
+6. **Kontrollen** zeigt, wer länger als 6 Monate nicht da war. Ein Klick schickt Terminvorschläge in die App.
+
+   <img src="screenshots/cockpit-05-kontrollen.png" width="640" alt="Kontrollen">
+
+Nur die verschreibende Ärztin kann freigeben. Als Dr. M. Huber (`huber@demo.example`, Standort B) erscheinen unter Freigaben und Kontrollen nur die eigenen Patienten. Patienten anderer Ärztinnen an anderen Standorten sind gar nicht sichtbar, auch nicht über eine direkte Adresse (404).
+
+## 4. MPA: Rezept drucken und versenden
+
+Abmelden, dann als MPA anmelden: **S. Brunner** (Standort A), **T. Rossi** (B), **L. Graf** (C) oder **N. Weber** (Springerin, B und C). Mia S. aus den Bildern ist an Standort B; Luca M. an Standort A.
+
+1. **Versand** zeigt die freigegebenen Bestellungen.
+
+   <img src="screenshots/cockpit-06-versand.png" width="640" alt="Versand">
+
+2. **Drucken** öffnet die Vorlage für das amtliche BtM-Formular. Das Rezept selbst bleibt Papier mit Originalunterschrift.
+
+   <img src="screenshots/cockpit-07-druckvorlage.png" width="640" alt="Druckvorlage">
+
+3. Die **Formular-Nummer** des unterschriebenen Rezepts eintragen. **Versendet** wird erst aktiv, wenn eine Nummer drinsteht. In der App steht jetzt «Unterwegs».
+4. **Apotheke meldet: bereit** simuliert die Rückmeldung der Apotheke. Im echten Betrieb macht das die Apotheke selbst.
+5. Unter **Verwaltung** legt die MPA Patientinnen an und gibt Aktivierungscodes aus. Ist schon ein Gerät angemeldet, bekommt die Person dazu eine Nachricht in der App.
+
+   <img src="screenshots/cockpit-08-verwaltung.png" width="640" alt="Verwaltung der MPA">
+
+## 5. Patientin: Abholen
+
+| | |
+|---|---|
+| <img src="screenshots/app-09-bereit.png" width="240" alt="Liegt bereit"> | In der App: **«Liegt bereit in der Apotheke …»**, wieder **«Du bist dran»**. Nach dem Abholen **Abgeholt** antippen. |
+| <img src="screenshots/app-10-abgeholt.png" width="240" alt="Vorrat aufgefüllt"> | Der Vorrat ist aufgefüllt, die nächste Erinnerung kommt von selbst. |
+| <img src="screenshots/app-11-termine.png" width="240" alt="Termine"> | **Termine**: freie Video-Kontrollen, ein Tipp bucht. Wartet eine Bestellung auf eine Kontrolle, geht sie mit dem Termin zurück zur Ärztin. |
+| <img src="screenshots/app-12-nachrichten.png" width="240" alt="Nachrichten"> | **Nachrichten**: sicher zwischen Patientin und Praxis, verschlüsselt gespeichert, keine Mail. |
+| <img src="screenshots/app-13-ich.png" width="240" alt="Ich"> | **Ich**: Medikament, Vorrat korrigieren, angemeldete Geräte, **Alle Geräte abmelden**, **App sperren**. |
+
+## 6. Praxisleitung und Admin
+
+Als **R. Meier** (`leitung@demo.example`) anmelden:
+
+- **Auswertung**: nur Kennzahlen, keine Namen.
+
+  <img src="screenshots/cockpit-09-auswertung.png" width="640" alt="Auswertung">
+
+- **BtM-Übersicht**: welches Formular an welche Apotheke ging, für die Leitung pseudonymisiert (P-1001 statt Namen).
+
+  <img src="screenshots/cockpit-10-btm.png" width="640" alt="BtM-Übersicht">
+
+- **Protokoll**: jede Aktion, auch Lesezugriffe (Schalter oben). Die Hash-Kette wird beim Öffnen geprüft.
+
+  <img src="screenshots/cockpit-11-protokoll.png" width="640" alt="Protokoll">
+
+Als **IT-Admin** (`admin@demo.example`) anmelden: Praxis-Konten verwalten (2FA zurücksetzen, gesperrte Konten sehen) und App-Geräte abmelden. Der Admin sieht keine Medikamente, kann keine Aktivierungscodes erzeugen und sieht im Protokoll keine fachlichen Details.
+
+<img src="screenshots/cockpit-12-admin.png" width="640" alt="Verwaltung des Admins">
+
+## 7. Sicherheit zum Vorzeigen
+
+- **Inaktivität**: Nach 14 Minuten ohne Klick oder Taste erscheint im Cockpit «Noch 60 Sekunden …» mit **Weiterarbeiten**. Danach wird abgemeldet, mit Erklärung auf der Anmeldeseite.
+- **Falsche PIN**: In der App unter **Ich → App sperren**, dann eine falsche PIN eingeben. Die App zählt die Versuche herunter. Nach 5 Fehlern ist das Gerät abgemeldet und braucht einen neuen Code.
+- **Falsches Passwort**: 5 Fehlversuche sperren diese E-Mail von dieser IP für 15 Minuten. Andere Rechner (z. B. die Praxis) bleiben frei. Unbekannte E-Mails verhalten sich genau gleich.
+- **Standorte**: Als `brunner@demo.example` (Standort A) fehlen Jonas, Elena und Sara. Als `weber@demo.example` (B und C) fehlen Luca, Nina und Marc.
+
+## Screenshots neu erzeugen
+
+```bash
+npm run demo:reset
+cd e2e && npm ci && npm run docs:screenshots   # mit installiertem Chrome; sonst: npx playwright install chromium und ohne PW_CHANNEL
+```
+
+Das Skript `e2e/docs/demo-screenshots.spec.ts` klickt genau diesen Rundgang durch und legt die Bilder in `docs/screenshots/` ab.

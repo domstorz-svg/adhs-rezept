@@ -63,6 +63,19 @@ test.describe('Cockpit: Rollen und Sicherheit', () => {
       await expect(ship).toBeEnabled();
       await page.getByLabel('Formular-Nummer').first().fill('');
     }
+    // Automatische Abfragen (Zähler, Listen) sind als Hintergrund markiert und verlängern die Sitzung nicht.
+    for (const tab of ['Versand', 'Kontrollen', 'Nachrichten']) {
+      await page.getByRole('navigation', { name: 'Cockpit-Bereiche' }).getByRole('button', { name: new RegExp(tab) }).click();
+      await page.waitForTimeout(300);
+      const polls: { url: string; bg?: string }[] = [];
+      const onReq = (r: import('@playwright/test').Request) => { if (r.url().includes('/api/staff/')) polls.push({ url: r.url(), bg: r.headers()['x-background'] }); };
+      page.on('request', onReq);
+      await page.clock.fastForward('00:31');
+      await page.waitForTimeout(300);
+      page.off('request', onReq);
+      expect(polls.length, `${tab}: Abfragen im Hintergrund`).toBeGreaterThan(0);
+      expect(polls.filter((p) => p.bg !== '1'), `${tab}: ohne Hintergrund-Markierung`).toEqual([]);
+    }
     await page.clock.fastForward('14:05');
     const warn = page.getByRole('alertdialog', { name: 'Abmeldung in Kürze' });
     await expect(warn).toBeVisible();

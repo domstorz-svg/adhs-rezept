@@ -25,7 +25,8 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   const rossi = await staffApi(baseURL!, 'rossi@demo.example');
   const meta = await (await rossi.get('/api/staff/meta')).json();
   const keller = meta.doctors.find((d: any) => /Keller/.test(d.display_name));
-  const name = `Mia S. ${Math.random().toString(36).slice(2, 4).toUpperCase()}`;
+  // Für saubere Bilder auf frischer Demo laufen lassen (npm run demo:reset); sonst gibt es mehrere «Mia S.».
+  const name = 'Mia S.';
   const r = await rossi.post('/api/staff/patients', { data: { name, birthYear: 1996, siteId: meta.sites[0].id, pharmacyId: meta.pharmacies[0].id, doctorId: keller.id, medication: 'Methylphenidat ret. 36 mg', doseSchema: '1-0-0', tabletsOnHand: 6 } });
   expect(r.status(), await r.text()).toBe(200);
   const { activationCode } = await r.json();
@@ -85,7 +86,7 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await doc.getByRole('button', { name: 'Liste' }).click();
   await expect(doc.locator('.list')).toBeVisible();
   await shot(doc, 'cockpit-02-freigaben-liste');
-  await doc.getByRole('button', { name: new RegExp(name) }).click();
+  await doc.getByRole('button', { name: /Mia S\./ }).first().click();
   await expect(doc.locator('.fname')).toHaveText(name);
   await shot(doc, 'cockpit-03-fokus');
   await doc.keyboard.press('f');
@@ -100,7 +101,7 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   // 6) App zeigt «Unterwegs»/«Ärztin» aktualisiert, MPA versendet
   const mpa = await cockpit(browser, /Weber/);
   await mpa.getByRole('button', { name: /^Versand/ }).click();
-  const row = mpa.locator('tr', { hasText: name });
+  const row = mpa.locator('tr', { hasText: name }).first();
   await expect(row).toBeVisible();
   await shot(mpa, 'cockpit-06-versand');
   const [print] = await Promise.all([mpa.context().waitForEvent('page'), row.getByRole('button', { name: 'Drucken' }).click()]);

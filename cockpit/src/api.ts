@@ -2,13 +2,20 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) { super(message); }
 }
 
+// Alles, was synchron innerhalb von inBackground() angestossen wird, gilt als Hintergrund-Abfrage.
+let bgDepth = 0;
+export function inBackground<T>(fn: () => T): T {
+  bgDepth++;
+  try { return fn(); } finally { bgDepth--; }
+}
+
 /** background: automatische Abfrage (Polling); verlängert die Sitzung nicht. */
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; background?: boolean } = {}): Promise<T> {
   const res = await fetch(`/api/staff${path}`, {
     method: opts.method ?? (opts.body !== undefined ? 'POST' : 'GET'),
     credentials: 'same-origin',
     keepalive: opts.body !== undefined, // verzögerte Freigabe beim Schliessen des Tabs noch senden
-    headers: { 'x-requested-with': 'cockpit', ...(opts.background ? { 'x-background': '1' } : {}), ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}) },
+    headers: { 'x-requested-with': 'cockpit', ...(opts.background || bgDepth > 0 ? { 'x-background': '1' } : {}), ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}) },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));

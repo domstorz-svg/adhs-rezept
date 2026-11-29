@@ -19,7 +19,7 @@ const ACTION: Record<string, string> = {
 export function Protokoll({ ctx }: { ctx: Ctx }) {
   void ctx;
   const [reads, setReads] = useState(false);
-  const { data, error } = useLoad<L[]>(() => api(`/audit${reads ? '?reads=1' : ''}`), [reads], 15_000);
+  const { data, error } = useLoad<L[]>((bg) => api(`/audit${reads ? '?reads=1' : ''}`, { background: bg }), [reads], 15_000);
   const chain = useLoad<{ ok: boolean; count: number; brokenAt?: number }>(() => api('/audit/verify'), [], 60_000);
   return (
     <>

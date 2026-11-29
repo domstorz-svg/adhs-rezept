@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError, post, type Me } from './api';
+import { api, ApiError, inBackground, post, type Me } from './api';
 import { Login } from './Login';
 import { Freigaben } from './pages/Freigaben';
 import { Versand, PrintSheet } from './pages/Versand';
@@ -178,7 +178,7 @@ export function useLoad<T>(fn: (background: boolean) => Promise<T>, deps: unknow
   const [data, setData] = useState<T | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback((background: boolean) => {
-    fn(background).then((d) => { setData(d); setError(null); }).catch((e: ApiError) => setError(e.message));
+    (background ? inBackground(() => fn(true)) : fn(false)).then((d) => { setData(d); setError(null); }).catch((e: ApiError) => setError(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   const reload = useCallback(() => load(false), [load]);

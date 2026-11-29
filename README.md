@@ -5,7 +5,7 @@ Nachbestellung von ADHS-Medikamenten ohne Mail: **Patienten-App** (Expo, iOS/And
 > Nur erfundene Beispieldaten. Keine echten Patientendaten eingeben. Kein offizielles Produkt einer Praxis.
 > Das Betäubungsmittelrezept bleibt Papier mit Originalunterschrift. Die App ersetzt nur Bestellung, Freigabe, Status und Versand-Tracking.
 
-Spezifikation: Konzept-Dokument und klickbarer Prototyp (Links im Projekt).
+Spezifikation: Konzept-Dokument und klickbarer Prototyp (Links im Projekt). **Klick-Anleitung mit Screenshots: [docs/DEMO.md](docs/DEMO.md).**
 
 ## Vorschau mit Docker (ein Befehl)
 
@@ -130,6 +130,7 @@ Stand 29.11.2026:
 - [x] Restrisiken behoben: Login-Sperre verrät keine Konten mehr und sperrt die Praxis nicht aus, Geräte-Geheimnis der Web-Vorschau nur als HttpOnly-Cookie, Sichtbarkeit nach Standort. 46 API-Tests, 6 E2E-Tests, CI.
 - [x] Sicherheits- und Rollentests (Etappe 3): 74 API-Tests, 8 E2E-Tests. Behoben: Admin konnte über einen neuen Aktivierungscode ein Patientenkonto übernehmen und sah im Protokoll Medikamenten-Details; fremde Ärztin bekam 403 statt 404 (verriet Bestellungen an anderen Standorten); `TRUST_PROXY` vertraute jedem Header; 2FA-Reset für unbekannte Konten meldete Erfolg. Neu: mehrere Standorte pro Konto (fail-safe), Hinweis an Patienten bei neuem Code.
 - [x] ADHS-Feinschliff 2 (Etappe 4): Vorwarnung eine Minute vor der automatischen Abmeldung mit grossem «Weiterarbeiten» und Erklärung danach; Antworten in der Zusammenfassung antippen und ändern, ohne neu zu beginnen; Zeitanker im Status («Gesendet Sa 05.12. um 21:31»); keine «0 Tage ohne Lücke» (die Reihe erscheint ab Tag 1); «Nichts Neues» statt «0 insgesamt»; «Versendet» erst mit Formular-Nummer (Fehler verhindern statt melden). Behoben: Die Zähler-Abfrage alle 10 s hielt die Cockpit-Sitzung ewig offen; automatische Abfragen (`x-background: 1`) verlängern Sitzungen jetzt nicht mehr (Cockpit und App).
+- [x] Demo-Anleitung (Etappe 5): [docs/DEMO.md](docs/DEMO.md) mit 25 Screenshots; `npm run docs:screenshots` in `e2e/` klickt den Rundgang durch und erzeugt die Bilder neu. Dabei gefunden und behoben: Kontrollen, Auswertung und Protokoll hielten die Sitzung per Abfrage ebenfalls offen; jetzt markiert `useLoad` jede automatische Abfrage selbst.
 - [x] Patienten-App: Aktivierung, PIN/Face ID, Heute-Karte mit Tablettenreihe, «Du bist dran / Praxis ist dran», 4-Fragen-Bestellung, Status-Leiste, Termine, Nachrichten, Vorrat korrigieren, Geräte abmelden. Webvorschau unter `/app/` getestet.
 
 Nächste Schritte:
