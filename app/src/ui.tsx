@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
 import { C, F } from './theme';
+import { fmtStamp, fmtWhen, type Timeline } from './api';
 
 /** «Bewegung reduzieren» des Systems respektieren (iOS, Android, Web). */
 export function useReducedMotion() {
@@ -33,7 +34,7 @@ export function Cta({ label, hint, onPress, sun, disabled }: { label: string; hi
 
 export function Tile({ label, sub, selected, onPress }: { label: string; sub?: string; selected?: boolean; onPress: () => void }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress}
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} aria-pressed={!!selected} onPress={onPress}
       style={({ pressed }) => [s.tile, selected && { backgroundColor: C.sun, borderColor: C.sun }, pressed && { transform: [{ scale: 0.98 }] }]}>
       <View style={{ flex: 1 }}>
         <Text style={[s.tileLabel, selected && { color: C.sunInk }]}>{label}</Text>
@@ -82,10 +83,18 @@ export function Pills({ days, low }: { days: number; low: boolean }) {
 // Gesendet ist mit dem Absenden erledigt, danach ist die Ärztin dran.
 const POS: Record<string, number> = { VORBEREITET: 0, GESENDET: 1, FREIGEGEBEN: 2, GEDRUCKT: 2, UNTERSCHRIEBEN: 2, VERSENDET: 2, EINGETROFFEN: 3 };
 const NAMES = ['Gesendet', 'Ärztin', 'Unterwegs', 'Bereit'];
-export function Track({ status }: { status: string }) {
-  const i = POS[status] ?? 1;
+/** Statusleiste. Mit Zeitleiste: echte Zeitstempel unter erledigten Stufen, Prognose («~morgen») unter den nächsten (G4). */
+export function Track({ status, timeline }: { status: string; timeline?: Timeline | null }) {
+  const i = timeline ? Math.min(3, timeline.current + 1) : (POS[status] ?? 1);
+  const stamp = (k: number) => {
+    const st = timeline?.stages[k];
+    if (!st) return null;
+    if (st.at) return fmtStamp(st.at);
+    if (st.expected) return `~${fmtWhen(st.expected).split(' ')[0]}`;
+    return null;
+  };
   return (
-    <View style={s.track} accessibilityLabel={`Status: ${NAMES[i]}`}>
+    <View style={s.track} accessibilityLabel={`Status: ${NAMES[i]}${timeline?.readyBy ? `, bereit etwa ${fmtWhen(timeline.readyBy)}` : ''}`}>
       <View style={s.trackLine} />
       <View style={[s.trackFill, { width: `${(i / 3) * 75}%` }]} />
       {NAMES.map((n, k) => {
@@ -95,6 +104,7 @@ export function Track({ status }: { status: string }) {
           <View key={n} style={s.stop}>
             <View style={[s.dot, done && { backgroundColor: C.forest3, borderColor: C.forest3 }, now && { borderColor: C.forest3, backgroundColor: '#fff' }]} />
             <Text style={[s.stopText, now && { color: C.ink, fontFamily: F.textSemi }]}>{n}</Text>
+            {stamp(k) ? <Text style={s.stamp}>{stamp(k)}</Text> : null}
           </View>
         );
       })}
@@ -159,6 +169,7 @@ export const s = StyleSheet.create({
   trackFill: { position: 'absolute', left: '12.5%', top: 9, height: 3, backgroundColor: C.forest3, borderRadius: 3 },
   stop: { flex: 1, alignItems: 'center', gap: 6 },
   dot: { width: 21, height: 21, borderRadius: 11, backgroundColor: C.paper, borderWidth: 3, borderColor: C.line },
+  stamp: { fontFamily: F.text, fontSize: 12.5, color: C.muted, textAlign: 'center', fontVariant: ['tabular-nums'] },
   stopText: { fontFamily: F.text, fontSize: 13.5, color: C.muted, textAlign: 'center' },
   check: { width: 108, height: 108, borderRadius: 54, borderWidth: 5, borderColor: C.sun, alignItems: 'center', justifyContent: 'center' },
   checkMark: { fontSize: 56, color: C.sun, fontFamily: F.displayBold, marginTop: -4 },

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { clearBadge, onPush, registerPush } from './push';
-import { api, ApiError, fmtDate, fmtShort, fmtSlot, fmtTime, type Home } from './api';
+import { clearDraft, flush, loadDraft, queue, saveDraft, type Draft } from './outbox';
+import { api, ApiError, fmtDate, fmtShort, fmtSlot, fmtTime, fmtWhen, type Home } from './api';
 import { C, F } from './theme';
 import { Big, Card, Check, Chip, Cta, Dots, Pills, T, Tile, Track, Whose } from './ui';
 
 type Snooze = 'today18' | 'tomorrow_wake' | 'at_home';
 type Tab = 'home' | 'termine' | 'nachrichten' | 'profil';
-type View_ = { kind: 'tab' } | { kind: 'flow'; initial?: Record<string, string> } | { kind: 'sent' } | { kind: 'picked'; until: string; streak: number };
+type View_ = { kind: 'tab' } | { kind: 'flow'; initial?: Record<string, string>; step?: number } | { kind: 'sent' } | { kind: 'picked'; until: string; streak: number };
 
 const Q = [
   { k: 'Wirkung', t: ['Wie ', 'wirkt', ' dein Medikament gerade?'], o: [['gut', 'Ich komme gut durch den Tag'], ['mittel', 'Hält nicht ganz an'], ['schwach', 'Merke kaum etwas']] },
@@ -27,10 +28,14 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
     // Telefon: Push ohne Inhalt löst das Neuladen aus, dazu beim Zurückkehren in die App. Web-Vorschau: alle 30 s.
     void registerPush();
     void clearBadge();
+    // Gespeicherte Bestellung (ohne Verbindung) automatisch senden.
+    const retry = () => { void flush().then((sent) => { if (sent) { toast('Gespeicherte Bestellung gesendet.'); load(); } }); };
+    retry();
+    const ob = setInterval(retry, 30_000);
     const off = onPush(() => load());
     const st = AppState.addEventListener('change', (s) => { if (s === 'active') { load(); void clearBadge(); } });
     const t = Platform.OS === 'web' ? setInterval(() => load(true), 30_000) : undefined;
-    return () => { off(); st.remove(); if (t) clearInterval(t); };
+    return () => { off(); st.remove(); if (t) clearInterval(t); clearInterval(ob); };
   }, [load]);
 
   const go = (t: Tab) => { setTab(t); setView({ kind: 'tab' }); };
@@ -39,17 +44,17 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
     <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={m.scroll} keyboardShouldPersistTaps="handled">
         {view.kind === 'tab' && home && !home.autopilot.chosen && <AutopilotSetup home={home} reload={load} toast={toast} />}
-        {view.kind === 'flow' && home && <Flow home={home} initial={view.initial} onCancel={() => setView({ kind: 'tab' })} onSent={() => { setView({ kind: 'sent' }); load(); }} toast={toast} />}
+        {view.kind === 'flow' && home && <Flow home={home} initial={view.initial} startStep={view.step} onCancel={() => setView({ kind: 'tab' })} onSent={() => { setView({ kind: 'sent' }); load(); }} toast={toast} />}
         {view.kind === 'sent' && (
           <Done title={<>Gesendet. <Text style={{ color: C.sun }}>Fertig.</Text></>} text="Du musst jetzt nichts mehr tun. Wir melden uns, sobald es weitergeht." onHome={() => go('home')} />
         )}
         {view.kind === 'picked' && (
-          <Done title={<>Vorrat bis <Text style={{ color: C.sun }}>{fmtShort(view.until)}</Text></>} text={`${view.streak} Tage ohne Versorgungslücke. Wir erinnern dich rechtzeitig an die nächste Bestellung.`} onHome={() => go('home')} />
+          <Done title={<>Vorrat bis <Text style={{ color: C.sun }}>{fmtShort(view.until)}</Text></>} text={`${view.streak} Tage gut versorgt. Wir erinnern dich rechtzeitig an die nächste Bestellung.`} onHome={() => go('home')} />
         )}
         {view.kind === 'tab' && home?.autopilot.chosen && tab === 'home' && <HomeTab home={home} reload={load} go={go} toast={toast}
-          onStart={(initial) => setView({ kind: 'flow', initial })}
+          onStart={(initial, step) => setView({ kind: 'flow', initial, step })}
           onSent={() => { setView({ kind: 'sent' }); load(); }}
-          onPicked={async () => { const h = await api<Home>('/home'); setHome(h); setView({ kind: 'picked', until: h.supplyUntil, streak: h.streakDays }); }} />}
+          onPicked={async () => { const h = await api<Home>('/home'); setHome(h); setView({ kind: 'picked', until: h.supplyUntil, streak: h.care.totalDays }); }} />}
         {view.kind === 'tab' && tab === 'termine' && <Termine home={home} reload={load} toast={toast} />}
         {view.kind === 'tab' && tab === 'nachrichten' && <Nachrichten reload={load} toast={toast} />}
         {view.kind === 'tab' && tab === 'profil' && home && <Profil home={home} reload={load} onLogout={onLogout} toast={toast} />}
@@ -70,9 +75,11 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
   );
 }
 
-function HomeTab({ home, reload, go, onStart, onPicked, onSent, toast }: { home: Home; reload: () => void; go: (t: Tab) => void; onSent: () => void; onStart: (initial?: Record<string, string>) => void; onPicked: () => void; toast: (t: string) => void }) {
+function HomeTab({ home, reload, go, onStart, onPicked, onSent, toast }: { home: Home; reload: () => void; go: (t: Tab) => void; onSent: () => void; onStart: (initial?: Record<string, string>, step?: number) => void; onPicked: () => void; toast: (t: string) => void }) {
   const o = home.order;
   const low = home.supplyDays <= home.remindAtDays;
+  const [resume, setResume] = useState<Draft | null>(null);
+  useEffect(() => { loadDraft().then(setResume).catch(() => {}); }, [home.order?.status]);
   const later = async (preset: Snooze) => {
     try { const r = await api<{ remindAt: string }>('/reminders', { preset }); toast(`Okay. Wir erinnern dich ${fmtShort(r.remindAt)} um ${fmtTime(r.remindAt)}.`); reload(); }
     catch (e) { toast((e as ApiError).message); }
@@ -119,20 +126,21 @@ function HomeTab({ home, reload, go, onStart, onPicked, onSent, toast }: { home:
         <Big>Dein Vorrat reicht bis <Text style={{ color: C.forest3 }}>{home.supplyUncertainDays > 0 ? 'etwa ' : ''}{fmtShort(home.supplyUntil)}</Text></Big>
         <Pills days={home.supplyDays} low={low} />
         <View style={m.cap}><T style={m.capText}>{home.supplyDays} Tage · {home.medication.tabletsLeft} Tabletten</T><T style={m.capText}>{home.medication.name.split(' ')[0]}</T></View>
+        {home.supplyDays <= 3 && <T style={{ fontFamily: F.textSemi, color: C.ink }}>Kein Problem. Wir machen es jetzt schnell.</T>}
         {(low || o?.status === 'VORBEREITET') && <Cta label="Nachbestellen" hint={`${Q.length} kurze Fragen`} onPress={() => onStart()} />}
         {low && (
           laterChips
         )}
         {!low && <T style={m.hint}>Wir erinnern dich, wenn noch {home.remindAtDays} Tage übrig sind.</T>}
-        {o?.status === 'ABGELEHNT' && <Pressable onPress={() => go('nachrichten')} style={m.alert}><T style={{ color: '#6b4a00' }}>Die Praxis hat dir zu deiner letzten Bestellung geschrieben. Antippen zum Lesen.</T></Pressable>}
+        {o?.status === 'ABGELEHNT' && <Pressable onPress={() => go('nachrichten')} style={m.alert}><T style={{ color: '#6b4a00' }}>Die Praxis möchte kurz mit dir sprechen und ruft heute an. Ihre Nachricht liegt unter «Nachrichten».</T></Pressable>}
       </Card>
     );
   } else if (o.status === 'KONTROLLE') {
     card = (
       <Card>
         <Whose you />
-        <Big>Kurz zur <Text style={{ color: C.forest3 }}>Kontrolle</Text>, dann gibt es das Rezept.</Big>
-        <T style={m.hint}>Deine Ärztin möchte dich sehen. Wähle einen Termin, ein Tipp genügt.</T>
+        <Big>Kurz sehen, dann gibt es <Text style={{ color: C.forest3 }}>das Rezept.</Text></Big>
+        <T style={m.hint}>Wähle einen Termin. Ein Tipp genügt.</T>
         <Slots reload={reload} toast={toast} compact />
       </Card>
     );
@@ -141,7 +149,7 @@ function HomeTab({ home, reload, go, onStart, onPicked, onSent, toast }: { home:
       <Card>
         <Whose you />
         <Big>Liegt bereit in der <Text style={{ color: C.forest3 }}>{home.pharmacy}</Text>.</Big>
-        <Track status={o.status} />
+        <Track status={o.status} timeline={o.timeline} />
         <Cta sun label="Abgeholt" hint="Vorrat auffüllen" onPress={pickup} />
       </Card>
     );
@@ -151,22 +159,35 @@ function HomeTab({ home, reload, go, onStart, onPicked, onSent, toast }: { home:
       <Card>
         <Whose you={false} />
         <Big>{txt[o.status]}</Big>
-        <Track status={o.status} />
-        {/* Zeitanker gegen das «Wie lange schon?»: wann gesendet, wann zuletzt etwas passiert ist. */}
-        <T style={m.capText}>Gesendet {fmtShort(o.createdAt)} um {fmtTime(o.createdAt)}{o.updatedAt !== o.createdAt ? ` · zuletzt bewegt ${fmtShort(o.updatedAt)} ${fmtTime(o.updatedAt)}` : ''}</T>
+        <Track status={o.status} timeline={o.timeline} />
+        {o.timeline?.delayed
+          ? <T style={m.hint}>Dauert gerade länger als üblich. Du musst nichts tun, die Praxis ist dran.</T>
+          : o.timeline?.readyBy ? <T style={{ fontFamily: F.textSemi, color: C.ink }}>Bereit meist bis {fmtWhen(o.timeline.readyBy)}.</T> : null}
+        {o.emergency && <View style={m.alert}><T style={{ color: '#6b4a00' }}>Die Praxis weiss Bescheid und ruft dich heute zurück. Sie sagt dir, wie du heute zu deinem Medikament kommst.</T></View>}
         <T style={m.hint}>Du musst nichts tun. Du bekommst eine Mitteilung, sobald es bereitliegt.</T>
       </Card>
     );
   }
 
+  const showEmergency = home.emergencyAvailable && !o?.emergency && (!o || ['VORBEREITET', 'GESENDET', 'KONTROLLE', 'ABGEGEBEN', 'ABGELEHNT', 'ZURUECKGEZOGEN', 'VERFALLEN'].includes(o.status));
   return (
     <View style={{ gap: 14 }}>
+      {resume && (!o || ['ABGEGEBEN', 'ABGELEHNT', 'ZURUECKGEZOGEN', 'VERFALLEN', 'VORBEREITET'].includes(o.status)) && (
+        <Pressable accessibilityRole="button" onPress={() => onStart(resume.draft, resume.step)} style={m.resume}>
+          <T style={{ fontFamily: F.textSemi, color: C.sunInk }}>Weitermachen, wo du warst · Frage {Math.min(resume.step + 1, Q.length)} von {Q.length}</T>
+        </Pressable>
+      )}
       <View style={m.greet}>
         <T style={{ color: C.mutedD }}>{greeting()}, {home.firstName}</T>
-        {/* Keine «0 Tage»: Neustart ohne Beschämung, die Reihe zählt erst ab Tag 1. */}
-        {home.streakDays > 0 && <View style={m.streak}><View style={m.streakDot} /><T style={{ color: '#fff', fontSize: 14 }}>{home.streakDays} {home.streakDays === 1 ? 'Tag' : 'Tage'} ohne Lücke</T></View>}
+        {/* G10: «Tage gut versorgt» fällt nie auf 0. Nach einer Lücke: neuer Abschnitt, die Summe bleibt. */}
+        {home.care.totalDays > 0 && (
+          <View style={m.streak}><View style={m.streakDot} />
+            <T style={{ color: '#fff', fontSize: 14 }}>{home.care.newSection ? `Neuer Abschnitt seit ${fmtShort(home.care.since)} · insgesamt ` : ''}{home.care.totalDays} {home.care.totalDays === 1 ? 'Tag' : 'Tage'} gut versorgt</T>
+          </View>
+        )}
       </View>
       {card}
+      {showEmergency && <Emergency reload={reload} toast={toast} />}
       {home.supplyCheck.due && (!o || ['ABGEGEBEN', 'ABGELEHNT', 'ZURUECKGEZOGEN', 'VERFALLEN'].includes(o.status)) && <SupplyCheck home={home} reload={reload} toast={toast} />}
       <Pressable style={m.mini} onPress={() => go('termine')} accessibilityRole="button">
         <View><T style={{ color: '#fff' }}>Nächste Kontrolle</T><T style={m.miniSub}>{home.nextAppointment ? `Gebucht: ${fmtSlot(home.nextAppointment.at)}` : home.controlDueBy ? `${home.controlDue ? 'fällig seit' : 'fällig bis'} ${fmtDate(home.controlDueBy)}` : 'Termin buchen'}</T></View>
@@ -249,14 +270,37 @@ function DayStepper({ value, onChange }: { value: number; onChange: (n: number) 
   );
 }
 
-function greeting() {
-  const h = Number(fmtTime(new Date()).slice(0, 2));
-  return h < 11 ? 'Guten Morgen' : h < 17 ? 'Hallo' : 'Guten Abend';
+/** Notfall-Knopf: ruhig, ohne Rot, ohne Scham (Kern 7). Erscheint erst unter 4 Tagen Vorrat. */
+function Emergency({ reload, toast }: { reload: () => void; toast: (t: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const press = async () => {
+    if (busy) return;
+    setBusy(true);
+    try { await api('/orders/emergency', {}); toast('Die Praxis weiss Bescheid und ruft dich heute zurück.'); reload(); }
+    catch (e) {
+      if ((e as ApiError).status === 0) { await queue('/orders/emergency', {}); toast('Keine Verbindung. Deine Anfrage ist gespeichert, wir senden automatisch.'); }
+      else toast((e as ApiError).message);
+    } finally { setBusy(false); }
+  };
+  return (
+    <Pressable accessibilityRole="button" accessibilityHint="Die Praxis ruft dich heute zurück" onPress={press} disabled={busy} style={({ pressed }) => [m.emergency, pressed && { opacity: 0.8 }]}>
+      <View style={{ flex: 1 }}>
+        <T style={{ color: '#fff', fontFamily: F.textSemi, fontSize: 17 }}>Ich habe fast nichts mehr</T>
+        <T style={{ color: C.mutedD, fontSize: 14.5 }}>Ich brauche es schnell. Die Praxis ruft dich heute zurück.</T>
+      </View>
+      <Text style={m.arrow}>›</Text>
+    </Pressable>
+  );
 }
 
-function Flow({ home, initial, onCancel, onSent, toast }: { home: Home; initial?: Record<string, string>; onCancel: () => void; onSent: () => void; toast: (t: string) => void }) {
+function greeting() {
+  const h = Number(fmtTime(new Date()).slice(0, 2));
+  return h >= 5 && h < 11 ? 'Guten Morgen' : h >= 17 && h < 23 ? 'Guten Abend' : 'Hallo';
+}
+
+function Flow({ home, initial, startStep, onCancel, onSent, toast }: { home: Home; initial?: Record<string, string>; startStep?: number; onCancel: () => void; onSent: () => void; toast: (t: string) => void }) {
   // «Etwas ändern» beim Autopiloten: Antworten vorbelegt, direkt die Zusammenfassung (jede Zeile antippbar).
-  const [step, setStep] = useState(initial ? Q.length : 0);
+  const [step, setStep] = useState(startStep ?? (initial ? Q.length : 0));
   const [draft, setDraft] = useState<Record<string, string>>(initial ?? {});
   const [busy, setBusy] = useState(false);
   const advancing = useRef(false); // Doppeltipp darf keine Frage überspringen
@@ -272,17 +316,28 @@ function Flow({ home, initial, onCancel, onSent, toast }: { home: Home; initial?
       advancing.current = false;
     }, 320);
   };
+  // G13: halbe Bestellung bleibt 48 h gespeichert, die App öffnet genau dort.
+  useEffect(() => { if (Object.keys(draft).length) void saveDraft(step, draft); }, [step, draft]);
   const send = async () => {
     setBusy(true);
+    const body = { Wirkung: draft.Wirkung, Nebenwirkungen: draft.Nebenwirkungen, Schlaf: draft.Schlaf, months: draft.Menge === '3 Monate' ? 3 : 1 };
     try {
-      await api('/orders', { Wirkung: draft.Wirkung, Nebenwirkungen: draft.Nebenwirkungen, Schlaf: draft.Schlaf, months: draft.Menge === '3 Monate' ? 3 : 1 });
+      await api('/orders', body);
+      await clearDraft();
       onSent();
-    } catch (e) { toast((e as ApiError).message); } finally { setBusy(false); }
+    } catch (e) {
+      if ((e as ApiError).status === 0) {
+        await queue('/orders', body);
+        await clearDraft();
+        toast('Keine Verbindung. Deine Antworten sind gespeichert, wir senden automatisch.');
+        onSent();
+      } else toast((e as ApiError).message);
+    } finally { setBusy(false); }
   };
   return (
     <View style={{ gap: 16 }}>
       <View style={m.fhead}>
-        <Pressable accessibilityRole="button" onPress={() => { if (editing.current) { editing.current = false; setStep(Q.length); } else if (step === 0) onCancel(); else setStep(step - 1); }}><Text style={m.back}>‹ {step ? 'Zurück' : 'Abbrechen'}</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => { if (editing.current) { editing.current = false; setStep(Q.length); } else if (step === 0) { void clearDraft(); onCancel(); } else setStep(step - 1); }}><Text style={m.back}>‹ {step ? 'Zurück' : 'Abbrechen'}</Text></Pressable>
         <View style={{ alignItems: 'flex-end', gap: 6 }}>
           <Dots total={Q.length + 1} at={step} />
           <Text style={m.stepTxt}>{step < Q.length ? `Frage ${step + 1} von ${Q.length}` : 'Fast fertig'}</Text>
@@ -501,6 +556,8 @@ const m = StyleSheet.create({
   composeInput: { borderWidth: 1, borderColor: C.lineD, borderRadius: 18, padding: 14, color: '#fff', fontFamily: F.text, fontSize: 16, minHeight: 80, textAlignVertical: 'top' },
   linkBtn: { alignSelf: 'center', minHeight: 48, justifyContent: 'center', paddingHorizontal: 12 },
   link: { fontFamily: F.textSemi, color: C.forest3, textDecorationLine: 'underline', fontSize: 16 },
+  emergency: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: C.sun, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 14, minHeight: 56 },
+  resume: { backgroundColor: C.sun, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, minHeight: 48, justifyContent: 'center' },
   stepBtn: { width: 56, height: 56, borderRadius: 28, borderWidth: 1, borderColor: C.line, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   stepBtnTxt: { fontFamily: F.textSemi, fontSize: 28, color: C.ink, marginTop: -2 },
   msg: { borderWidth: 1, borderColor: C.lineD, borderRadius: 18, padding: 14, gap: 6 },

@@ -179,6 +179,28 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await shot(lu, 'app-04d-autopilot-bereit');
   await luCtx.close();
 
+  // Notfall-Knopf: Noah P. (2 Tage Vorrat), neu angelegt durch die MPA
+  const nr = await rossi.post('/api/staff/patients', { data: { name: 'Noah P.', birthYear: 1993, siteId: meta.sites[0].id, pharmacyId: meta.pharmacies[1].id, doctorId: keller.id, medication: 'Lisdexamfetamin 30 mg', doseSchema: '1-0-0', tabletsOnHand: 2 } });
+  const noahCode = (await nr.json()).activationCode;
+  const noCtx = await browser.newContext({ ...phone, locale: 'de-CH', timezoneId: 'Europe/Zurich', reducedMotion: 'reduce' });
+  const no = await noCtx.newPage();
+  await no.goto('/app/');
+  await no.getByText("Los geht's").click();
+  await no.getByLabel('Aktivierungscode').fill(noahCode);
+  await no.getByText('Weiter').click();
+  await no.getByLabel('Jahrgang').fill('1993');
+  await no.getByText('Weiter').click();
+  await typePin(no, '482913');
+  await no.waitForTimeout(300);
+  await typePin(no, '482913');
+  await no.getByText('Ja, so machen', { exact: true }).click();
+  await expect(no.getByRole('button', { name: /Ich habe fast nichts mehr/ })).toBeVisible();
+  await shot(no, 'app-04e-notfall', true);
+  await no.getByRole('button', { name: /Ich habe fast nichts mehr/ }).click();
+  await expect(no.getByText(/ruft dich heute zurück\. Sie sagt dir/)).toBeVisible();
+  await shot(no, 'app-04f-notfall-gesendet');
+  await noCtx.close();
+
   // Wöchentliche Mini-Frage: Elena (Demo-Code) hat seit 8 Tagen nicht gezählt.
   const elCtx = await browser.newContext({ ...phone, locale: 'de-CH', timezoneId: 'Europe/Zurich', reducedMotion: 'reduce' });
   const el = await elCtx.newPage();

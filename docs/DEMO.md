@@ -42,6 +42,17 @@ Der Code gilt nur einmal und 14 Tage. Nach 5 falschen Jahrgängen ist er ungült
 
 Ohne früheren Check-in (neue Patientin) fragt die App einmal die vier Fragen:
 
+### Notfall: «Ich habe fast nichts mehr»
+
+Unter 4 Tagen Vorrat erscheint ein ruhiger Knopf, ohne Rot, ohne Fragen. Die Bestellung steht im Cockpit ganz oben (Notfall) und bei der MPA unter «Droht Lücke» zum Rückruf am gleichen Tag.
+
+| | |
+|---|---|
+| <img src="screenshots/app-04e-notfall.png" width="240" alt="Notfall-Knopf"> | «Kein Problem. Wir machen es jetzt schnell.» und darunter der Knopf. |
+| <img src="screenshots/app-04f-notfall-gesendet.png" width="240" alt="Notfall gesendet"> | Statusleiste mit echten Zeitstempeln und Prognose aus den Durchlaufzeiten der Praxis («Bereit meist bis Mi Vormittag»). Dauert etwas länger als üblich, sagt es die App zuerst. |
+
+«Tage gut versorgt» fällt nie auf 0: Nach einer Lücke steht «Neuer Abschnitt seit … · insgesamt … Tage gut versorgt». Fehlt die Verbindung beim Senden, bleiben die Antworten gespeichert und gehen automatisch raus. Eine halb ausgefüllte Bestellung bleibt 48 Stunden («Weitermachen, wo du warst»).
+
 ## 2b. Patientin: Nachbestellen in 4 Fragen
 
 | | |

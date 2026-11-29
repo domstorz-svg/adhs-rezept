@@ -22,7 +22,7 @@ export async function api<T = any>(path: string, body?: unknown, auth = true, ba
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new ApiError(0, 'Keine Verbindung. Bitte später nochmals versuchen.');
+    throw new ApiError(0, 'Keine Verbindung.');
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -32,12 +32,16 @@ export async function api<T = any>(path: string, body?: unknown, auth = true, ba
   return data as T;
 }
 
+export type Timeline = { stages: { key: string; label: string; at: string | null; expected: string | null }[]; current: number; readyBy: string | null; delayed: boolean };
 export type Home = {
   firstName: string; medication: { name: string; dose: string; tabletsPerDay: number; tabletsLeft: number; pauseWeekdays: number[] };
   supplyDays: number; supplyUntil: string; supplyUncertainDays: number; supplyCheck: { due: boolean; tablets: number }; remindAtDays: number; pharmacy: string; doctor: string; streakDays: number;
   controlDueBy: string | null; controlDue: boolean; nextAppointment: { at: string; minutes: number; kind: string } | null;
   order: { id: string; no: string; status: string; months: number; createdAt: string; updatedAt: string; events: { state: string; at: string }[]; autopilot: boolean;
-    prepared: { needsCheckin: boolean; checkin: Record<string, string> | null } | null } | null;
+    prepared: { needsCheckin: boolean; checkin: Record<string, string> | null } | null;
+    timeline: Timeline | null; emergency: boolean } | null;
+  care: { totalDays: number; since: string; newSection: boolean };
+  emergencyAvailable: boolean;
   autopilot: { on: boolean; days: number; chosen: boolean };
   anchors: { wake: string; home: string };
   messages: number; unreadMessages: number; reminder: string | null;
@@ -56,3 +60,15 @@ export const fmtDate = (s: string | Date) => { const z = zurich(new Date(s)); re
 export const fmtSlot = (s: string | Date) => { const z = zurich(new Date(s)); return `${z.wd} ${z.d}.${z.m}. · ${z.h}:${z.min}`; };
 export const fmtTime = (s: string | Date) => { const z = zurich(new Date(s)); return `${z.h}:${z.min}`; };
 void WD; void pad;
+
+/** Zeitpunkt kurz: heute nur Uhrzeit, sonst Wochentag + Uhrzeit. */
+export const fmtStamp = (s: string | Date) => { const t = new Date(s); return sameDay(t, new Date()) ? fmtTime(t) : `${zurich(t).wd} ${fmtTime(t)}`; };
+/** Prognose grob und ehrlich: heute / morgen / Wochentag, dazu Tageszeit. */
+export const fmtWhen = (s: string | Date) => {
+  const t = new Date(s); const z = zurich(t); const h = Number(z.h);
+  const part = h < 11 ? 'Vormittag' : h < 14 ? 'Mittag' : h < 18 ? 'Nachmittag' : 'Abend';
+  const tomorrow = new Date(Date.now() + 86_400_000);
+  const day = sameDay(t, new Date()) ? 'heute' : sameDay(t, tomorrow) ? 'morgen' : z.wd;
+  return `${day} ${part}`;
+};
+const sameDay = (a: Date, b: Date) => { const x = zurich(a), y = zurich(b); return x.d === y.d && x.m === y.m && x.y === y.y; };

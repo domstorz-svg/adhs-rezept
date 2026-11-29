@@ -133,6 +133,7 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 | 5 | Cockpit Fokus-Strasse | fertig: Ampel Notfall > Auffälligkeit > Routine mit «Warum steht das oben?», Routine-Stapel mit Einzel-F pro Zeile, Tasten F/K/N/→/Z, ⌘K, Position gemerkt, Zeit pro Entscheidung gespeichert (mit Spur) |
 | 6 | Warnstufen als Regeltabelle | fertig: Stopp/Achtung/Info, eine Regel pro Datei mit Version (`api/src/rules/`), Regelwerk-Version im Protokoll, Stopp nur mit verschlüsselter Begründung, Bericht «übergangene Warnungen» pro Monat (Ärztin, Leitung) |
 | 7 | Rezept-Strasse | fertig: Sammeldruck als PDF (Formularseiten mit Code-128-Strichcode, Begleitliste pro Apotheke, Druckrand einstellbar), Scan von Strichcode und Formularnummer setzt «versendet», «Droht Lücke» mit Anruf-Skript und Ergebnis |
+| 8 | App: Status, Notfall, Mikrotexte | fertig: Statusleiste mit Zeitstempeln und Prognose aus Median-Durchlaufzeiten (inkl. Verzögerungshinweis), Notfall-Knopf unter 4 Tagen, «Tage gut versorgt» ohne Rückfall auf 0, Mikrotexte gemäss Konzept, Ausgang ohne Verbindung, Entwurf 48 h; Rate-Limit nur für die API |
 
 ## Zusammenfassung Nachtarbeit (29./30.11.2026)
 

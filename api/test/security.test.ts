@@ -266,6 +266,14 @@ describe('Eingaben und Fehler', () => {
     assert.doesNotMatch(r.body, /stack|at .*\.ts|postgres|SELECT/i);
   });
 
+  test('Rate-Limit gilt für die API, nicht für statische Dateien', async () => {
+    let last = 0;
+    for (let i = 0; i < 305; i++) last = (await app.inject({ url: '/api/health', remoteAddress: '10.98.98.98' })).statusCode;
+    assert.equal(last, 429);
+    const stat = await app.inject({ url: '/', remoteAddress: '10.98.98.98' });
+    assert.notEqual(stat.statusCode, 429);
+  });
+
   test('Aktivierung ist pro IP begrenzt', async () => {
     let last = 0;
     for (let i = 0; i < 7; i++) {

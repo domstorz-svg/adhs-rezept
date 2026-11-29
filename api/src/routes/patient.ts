@@ -13,7 +13,10 @@ import { supply } from '../supply.js';
 import { orderFlags, prepareFor, sendPrepared } from '../autopilot.js';
 import { SNOOZE, cancelPending, planFor, snooze } from '../reminders.js';
 import { isExpoToken } from '../push.js';
+import { practiceMedians, timeline } from '../forecast.js';
 
+/** Notfall-Knopf erscheint unter so vielen Tagen Vorrat. */
+export const EMERGENCY_BELOW_DAYS = 4;
 export const WAKE_TIMES = ['07:00', '07:30', '08:00', '08:30', '09:00', '09:30', '10:00'] as const;
 export const HOME_TIMES = ['16:00', '16:30', '17:00', '17:30', '18:00', '18:30', '19:00', '19:30', '20:00', '20:30'] as const;
 import { decJson } from '../crypto.js';
@@ -148,12 +151,18 @@ export async function patientRoutes(app: FastifyInstance) {
         supplyCheck: { due: sup.checkDue, tablets: sup.tabletsLeft },
         pharmacy: p.pharmacy, doctor: p.doctor,
         streakDays: Math.floor((Date.now() - new Date(p.supply_ok_since).getTime()) / DAY),
+        // «Tage gut versorgt»: fällt nie auf 0. Nach einer Lücke beginnt ein neuer Abschnitt, die Gesamtsumme bleibt.
+        care: { totalDays: p.covered_days_before + Math.floor((Date.now() - new Date(p.supply_ok_since).getTime()) / DAY), since: p.supply_ok_since, newSection: p.covered_days_before > 0 },
+        emergencyAvailable: days < EMERGENCY_BELOW_DAYS,
         controlDueBy: p.last_control_at ? new Date(new Date(p.last_control_at).getTime() + CONTROL_INTERVAL_DAYS * DAY).toISOString() : null,
         controlDue: controlDue(p.last_control_at),
         nextAppointment: appt ? { at: appt.starts_at, minutes: appt.minutes, kind: appt.kind } : null,
         // Statusleiste der App liest dieselben Ereignisse wie das Cockpit (eine Wahrheit). Ohne Personennamen der Praxis.
         order: o ? { id: o.id, no: orderNo(o.no), status: o.status, months: o.approved_months ?? o.months, createdAt: o.created_at, updatedAt: o.updated_at,
-          events: (await events(pool, o.id)).map((e) => ({ state: e.to_state, at: e.at })), autopilot: o.autopilot,
+          ...(await (async () => {
+            const ev = (await events(pool, o.id)).map((e) => ({ state: e.to_state, at: e.at }));
+            return { events: ev, timeline: timeline(o.status, ev, (await practiceMedians()).hours), emergency: (o.flags as string[]).includes('NOTFALL') };
+          })()), autopilot: o.autopilot,
           prepared: o.status === 'VORBEREITET' ? { needsCheckin: o.needs_checkin, checkin: o.needs_checkin ? null : decJson(o.checkin_enc) } : null } : null,
         autopilot: { on: p.autopilot, days: p.autopilot_days, chosen: !!p.autopilot_chosen_at },
         anchors: { wake: String(p.anchor_wake).slice(0, 5), home: String(p.anchor_home).slice(0, 5) },
@@ -208,6 +217,37 @@ export async function patientRoutes(app: FastifyInstance) {
       });
     });
 
+    // Notfall-Knopf («Ich brauche es schnell»): unter 4 Tagen Vorrat. Ganz oben im Cockpit, Rückruf der MPA am gleichen Tag.
+    r.post('/api/patient/orders/emergency', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req) => {
+      const pid = req.patient!.patient_id;
+      return tx(async (c) => {
+        const m = await one('select * from medication where patient_id = $1', [pid], c);
+        const days = supplyDays(m);
+        if (days >= EMERGENCY_BELOW_DAYS) throw new HttpError(409, 'Dein Vorrat reicht noch. Bestell einfach wie gewohnt.', 'NOT_EMERGENCY');
+        const open = await one(`select id, status, flags from rx_order where patient_id = $1 and status = any($2::order_status[]) for update`, [pid, OPEN_STATES], c);
+        const actor = await actorOf(req);
+        const flag = (f: string[]) => Array.from(new Set([...f, 'NOTFALL']));
+        if (open && !['VORBEREITET', 'GESENDET', 'KONTROLLE'].includes(open.status)) throw new HttpError(409, 'Dein Rezept ist schon freigegeben und unterwegs. Die Praxis weiss Bescheid.', 'ALREADY_APPROVED');
+        if (open?.status === 'VORBEREITET') {
+          await c.query('update rx_order set flags = $2, needs_checkin = false where id = $1', [open.id, JSON.stringify(flag(open.flags))]);
+          await sendPrepared(c, pid, actor, req.ip);
+          await c.query(`update rx_order set flags = (select jsonb_agg(distinct x) from jsonb_array_elements(flags || '["NOTFALL"]'::jsonb) x) where id = $1`, [open.id]);
+        } else if (open) {
+          await c.query('update rx_order set flags = $2, updated_at = now() where id = $1', [open.id, JSON.stringify(flag(open.flags))]);
+        } else {
+          const last = await one(`select checkin_enc from rx_order where patient_id = $1 and not needs_checkin and status <> 'VORBEREITET' order by created_at desc limit 1`, [pid], c);
+          const o = await one(
+            `insert into rx_order (patient_id, medication_id, medication_name, dose_schema, months, checkin_enc, flags, supply_days_at_order)
+             values ($1,$2,$3,$4,1,$5,$6,$7) returning id, no`,
+            [pid, m.id, m.name, m.dose_schema, last?.checkin_enc ?? encJson({}), JSON.stringify(['NOTFALL']), days], c);
+          await logEvent(c, o.id, null, 'GESENDET', actor, 'Notfall-Knopf');
+          await cancelPending(c, pid, 'Bestellt');
+        }
+        await audit(c, actor, 'order.emergency', 'patient', req.patient!.ref, { days }, req.ip);
+        return { ok: true };
+      });
+    });
+
     // Autopilot: «Passt, senden» – ein Tipp, gleiche Antworten wie beim letzten Mal.
     r.post('/api/patient/orders/current/send', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) =>
       tx(async (c) => sendPrepared(c, req.patient!.patient_id, await actorOf(req), req.ip)));
@@ -234,6 +274,12 @@ export async function patientRoutes(app: FastifyInstance) {
         if (!o) throw new HttpError(409, 'Nichts zum Abholen');
         const left = tabletsLeft(o);
         const added = Math.ceil(o.approved_months * 30 * o.tablets_per_day);
+        if (left === 0) {
+          // Lücke: bisherigen Abschnitt (bis zum ersten leeren Tag) zur Gesamtsumme, neuer Abschnitt ab jetzt.
+          const pt = await one('select supply_ok_since from patient where id = $1', [pid], c);
+          const section = Math.max(0, Math.floor((new Date(supply(o).emptyOn).getTime() - new Date(pt.supply_ok_since).getTime()) / DAY));
+          await c.query('update patient set covered_days_before = covered_days_before + $2 where id = $1', [pid, section]);
+        }
         await transition(c, o.id, 'ABGEGEBEN', await actorOf(req), { reason: 'Patient hat abgeholt', action: 'rx.picked_up', ip: req.ip, set: { picked_up_at: new Date() } });
         await c.query('update medication set tablets_on_hand = $2, counted_at = now() where id = $1', [o.medication_id, left + added]);
         if (left === 0) await c.query('update patient set supply_ok_since = now() where id = $1', [pid]);

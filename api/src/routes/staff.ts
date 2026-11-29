@@ -300,7 +300,7 @@ export async function staffRoutes(app: FastifyInstance) {
           reason: 'Kontrolle vor dem nächsten Rezept', action: 'order.control_requested', ip: req.ip,
           set: { decided_by: req.staff!.id, decided_at: new Date(), ...meta },
         });
-        await sendPracticeMessage(c, o.patient_id, req.staff!.id, 'Bevor wir das nächste Rezept ausstellen, möchten wir dich kurz sehen. Wähle in der App einen Termin für eine Video-Kontrolle.');
+        await sendPracticeMessage(c, o.patient_id, req.staff!.id, 'Kurz sehen, dann gibt es das Rezept. Wähle in der App einen Termin für eine Video-Kontrolle.');
         return { ok: true };
       });
     });
@@ -419,12 +419,15 @@ export async function staffRoutes(app: FastifyInstance) {
       const rows = await q(
         `select p.id, p.ref, p.name_enc, s.name site, d.display_name doctor, p.activated_at, m.tablets_on_hand, m.tablets_per_day, m.counted_at, m.dose_schema, m.pause_weekdays,
                 (select max(g.at) from gap_call g where g.patient_id = p.id) last_call,
-                (select g.outcome from gap_call g where g.patient_id = p.id order by g.at desc limit 1) last_outcome
+                (select g.outcome from gap_call g where g.patient_id = p.id order by g.at desc limit 1) last_outcome,
+                exists (select 1 from rx_order o where o.patient_id = p.id and o.status in ('GESENDET','KONTROLLE') and o.flags ? 'NOTFALL') emergency
            from patient p join medication m on m.patient_id = p.id join site s on s.id = p.site_id join staff_user d on d.id = p.doctor_id
-          where ${inScope(1)} and not exists (select 1 from rx_order o where o.patient_id = p.id
-                and o.status in ('GESENDET','KONTROLLE','FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN'))`, scopeParams(u));
-      return rows.map((p) => ({ p, s: supply(p) })).filter(({ s }) => s.days <= 2).sort((a, b) => a.s.days - b.s.days)
-        .map(({ p, s }) => ({ patientId: p.id, ref: p.ref, name: name(p.name_enc), site: p.site, doctor: p.doctor, supplyDays: s.days, until: s.until, app: !!p.activated_at, lastCall: p.last_call, lastOutcome: p.last_outcome }));
+          where ${inScope(1)} and (not exists (select 1 from rx_order o where o.patient_id = p.id
+                and o.status in ('GESENDET','KONTROLLE','FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN'))
+             or exists (select 1 from rx_order o where o.patient_id = p.id and o.status in ('GESENDET','KONTROLLE') and o.flags ? 'NOTFALL'))`, scopeParams(u));
+      // Notfall-Knopf zuerst (Rückruf am gleichen Tag), dann nach Vorrat.
+      return rows.map((p) => ({ p, s: supply(p) })).filter(({ p, s }) => p.emergency || s.days <= 2).sort((a, b) => Number(b.p.emergency) - Number(a.p.emergency) || a.s.days - b.s.days)
+        .map(({ p, s }) => ({ patientId: p.id, ref: p.ref, name: name(p.name_enc), site: p.site, doctor: p.doctor, supplyDays: s.days, until: s.until, app: !!p.activated_at, emergency: p.emergency, lastCall: p.last_call, lastOutcome: p.last_outcome }));
     };
     r.get('/api/staff/gaps', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
       const list = await gaps(req.staff!);
