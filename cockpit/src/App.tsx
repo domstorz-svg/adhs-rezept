@@ -9,11 +9,12 @@ import { Protokoll } from './pages/Protokoll';
 import { Auswertung, Btm } from './pages/Auswertung';
 import { Verwaltung } from './pages/Verwaltung';
 import { Warnbericht } from './pages/Warnbericht';
+import { Luecke } from './pages/Luecke';
 
 export type Ctx = { me: Me; toast: (t: string) => void; refreshCounts: () => void; go: (page: PageKey) => void; pages: PageKey[] };
 
-export type PageKey = 'freigabe' | 'versand' | 'recall' | 'nachrichten' | 'btm' | 'protokoll' | 'auswertung' | 'verwaltung' | 'warnungen';
-export const PAGES: Record<PageKey, { label: string; count?: 'freigabe' | 'versand' | 'recall' | 'nachrichten' }> = {
+export type PageKey = 'freigabe' | 'versand' | 'recall' | 'nachrichten' | 'btm' | 'protokoll' | 'auswertung' | 'verwaltung' | 'warnungen' | 'luecke';
+export const PAGES: Record<PageKey, { label: string; count?: 'freigabe' | 'versand' | 'recall' | 'nachrichten' | 'luecke' }> = {
   freigabe: { label: 'Freigaben', count: 'freigabe' },
   versand: { label: 'Versand', count: 'versand' },
   recall: { label: 'Kontrollen', count: 'recall' },
@@ -23,10 +24,11 @@ export const PAGES: Record<PageKey, { label: string; count?: 'freigabe' | 'versa
   protokoll: { label: 'Protokoll' },
   verwaltung: { label: 'Verwaltung' },
   warnungen: { label: 'Warnbericht' },
+  luecke: { label: 'Droht Lücke', count: 'luecke' },
 };
 const BY_ROLE: Record<Me['role'], PageKey[]> = {
   ARZT: ['freigabe', 'versand', 'recall', 'nachrichten', 'btm', 'warnungen', 'protokoll'],
-  MPA: ['versand', 'freigabe', 'recall', 'nachrichten', 'verwaltung'],
+  MPA: ['versand', 'luecke', 'freigabe', 'recall', 'nachrichten', 'verwaltung'],
   LEITUNG: ['auswertung', 'btm', 'warnungen', 'protokoll'],
   ADMIN: ['verwaltung', 'protokoll'],
 };
@@ -115,6 +117,7 @@ export function App() {
             {page === 'protokoll' && <Protokoll ctx={ctx} />}
             {page === 'verwaltung' && <Verwaltung ctx={ctx} />}
             {page === 'warnungen' && <Warnbericht ctx={ctx} />}
+            {page === 'luecke' && <Luecke ctx={ctx} />}
           </div>
         </section>
         <p className="note" style={{ color: 'rgba(255,255,255,.85)', textAlign: 'center' }}>

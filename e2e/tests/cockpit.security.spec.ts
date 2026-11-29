@@ -24,7 +24,7 @@ test.describe('Cockpit: Rollen und Sicherheit', () => {
     page.on('dialog', (d) => { dialogs++; void d.dismiss(); });
     await staffLogin(page, /Weber/);
     const tabs = page.getByRole('navigation', { name: 'Cockpit-Bereiche' }).getByRole('button');
-    await expect(tabs).toHaveText([/Versand/, /Freigaben/, /Kontrollen/, /Nachrichten/, /Verwaltung/]);
+    await expect(tabs).toHaveText([/Versand/, /Droht Lücke/, /Freigaben/, /Kontrollen/, /Nachrichten/, /Verwaltung/]);
 
     // Freigaben: MPA sieht, kann aber nicht entscheiden.
     await tabs.filter({ hasText: 'Freigaben' }).click();

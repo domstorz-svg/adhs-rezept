@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api, ApiError, fmtDate, fmtDT, post } from '../api';
 import { useLoad, type Ctx } from '../App';
 
@@ -35,6 +35,48 @@ export function Versand({ ctx }: { ctx: Ctx }) {
     if (r.status === 'FREIGEGEBEN') await step(r, 'printed');
     void w;
   };
+  // ---- Sammeldruck (PDF) mit einstellbaren Druckrändern (pro Arbeitsplatz gespeichert) ----
+  const [offset, setOffset] = useState<{ x: number; y: number }>(() => { try { return JSON.parse(localStorage.getItem('druckrand') ?? '') ?? { x: 0, y: 0 }; } catch { return { x: 0, y: 0 }; } });
+  const setOff = (o: { x: number; y: number }) => { setOffset(o); try { localStorage.setItem('druckrand', JSON.stringify(o)); } catch { /* egal */ } };
+  const printable = (data ?? []).filter((r) => r.status === 'FREIGEGEBEN' || r.status === 'GEDRUCKT');
+  const [picked, setPicked] = useState<Record<string, boolean>>({});
+  const chosen = printable.filter((r) => picked[r.id] ?? r.status === 'FREIGEGEBEN');
+  const batch = async () => {
+    try {
+      const res = await fetch('/api/staff/print-batch', { method: 'POST', credentials: 'same-origin', headers: { 'x-requested-with': 'cockpit', 'content-type': 'application/json' }, body: JSON.stringify({ ids: chosen.map((r) => r.id), offsetX: offset.x, offsetY: offset.y }) });
+      if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? 'Druck fehlgeschlagen');
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.download = 'btm-sammeldruck.pdf'; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      ctx.toast(`${chosen.length} Rezept${chosen.length > 1 ? 'e' : ''} als PDF. Nach der Unterschrift jedes Formular scannen.`);
+      setPicked({}); reload(); ctx.refreshCounts();
+    } catch (e) { ctx.toast((e as ApiError).message); }
+  };
+
+  // ---- Scan: Strichcode (Bestellnummer) wählt das Rezept, danach die Formularnummer → «versendet» ----
+  const [scan, setScan] = useState('');
+  const [scanned, setScanned] = useState<Row | null>(null);
+  const scanRef = useRef<HTMLInputElement>(null);
+  const onScan = async () => {
+    const v = scan.trim();
+    setScan('');
+    if (!v) return;
+    const byNo = (data ?? []).find((r) => r.no.toUpperCase() === v.toUpperCase());
+    if (byNo) {
+      if (byNo.status !== 'GEDRUCKT' && byNo.status !== 'UNTERSCHRIEBEN') { ctx.toast(`${byNo.no} ist «${byNo.status.toLowerCase()}», nicht zum Versand bereit.`); return; }
+      setScanned(byNo);
+      return;
+    }
+    if (!scanned) { ctx.toast('Zuerst den Strichcode auf dem Formular scannen (Bestellnummer, z. B. B-2041).'); return; }
+    if (!/^[A-Za-z0-9 \-]{4,30}$/.test(v)) { ctx.toast('Das sieht nicht nach einer Formularnummer aus.'); return; }
+    try {
+      await post(`/orders/${scanned.id}/ship`, { formNo: v, confirmSigned: true });
+      ctx.toast(`${scanned.patient.name}: versendet mit Formular ${v}.`);
+      setScanned(null); reload(); ctx.refreshCounts();
+    } catch (e) { ctx.toast((e as ApiError).message); }
+    scanRef.current?.focus();
+  };
+
   const ready = async (r: Row) => {
     try { await post(`/orders/${r.id}/ready`); ctx.toast('Patient sieht jetzt: liegt bereit.'); reload(); ctx.refreshCounts(); }
     catch (e) { ctx.toast((e as ApiError).message); }
@@ -44,12 +86,33 @@ export function Versand({ ctx }: { ctx: Ctx }) {
     <>
       <div className="mhead"><div><h2>Rezept-Versand</h2><p className="sub">Daten ausdrucken, auf dem amtlichen BtM-Formular unterschreiben lassen, Original an die Apotheke.</p></div></div>
       {error && <p className="err">{error}</p>}
+      {isMpa && data && data.length > 0 && (
+        <div className="card street">
+          <div className="street-col">
+            <span className="lbl">1 · Sammeldruck</span>
+            <p className="hint" style={{ margin: 0 }}>Alle freigegebenen Rezepte in einem PDF, Felder fürs amtliche Formular, dazu eine Begleitliste pro Apotheke.</p>
+            <div className="inline">
+              <span className="rmeta">Druckrand</span>
+              <Nudge label="links/rechts" value={offset.x} onChange={(x) => setOff({ ...offset, x })} />
+              <Nudge label="oben/unten" value={offset.y} onChange={(y) => setOff({ ...offset, y })} />
+            </div>
+            <button className="sbtn" disabled={!chosen.length} onClick={batch}>Sammeldruck ({chosen.length}) als PDF</button>
+          </div>
+          <div className="street-col">
+            <span className="lbl">2 · Scannen und versenden</span>
+            <p className="hint" style={{ margin: 0 }}>{scanned ? <>Gewählt: <b>{scanned.no} · {scanned.patient.name}</b>. Jetzt die Formularnummer scannen oder eintippen.</> : 'Strichcode auf dem unterschriebenen Formular scannen (Bestellnummer), dann die Formularnummer.'}</p>
+            <input ref={scanRef} aria-label="Scan: Strichcode oder Formularnummer" placeholder={scanned ? 'Formularnummer' : 'B-2041'} value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void onScan(); }} />
+            {scanned && <button className="linkbtn" onClick={() => setScanned(null)}>Andere Bestellung</button>}
+          </div>
+        </div>
+      )}
       {data && !data.length && <div className="zero"><h3>Nichts zu <b>versenden.</b></h3><p>Freigegebene Rezepte erscheinen hier.</p></div>}
       {data && data.length > 0 && (
         <div className="tablebox"><table>
-          <thead><tr><th>Bestellung</th><th>Patient</th><th>Apotheke</th><th>Freigabe</th><th>Status</th><th>Nächster Schritt</th></tr></thead>
+          <thead><tr>{isMpa && <th><span className="sr-only">Für Sammeldruck wählen</span></th>}<th>Bestellung</th><th>Patient</th><th>Apotheke</th><th>Freigabe</th><th>Status</th><th>Nächster Schritt</th></tr></thead>
           <tbody>{data.map((r) => (
-            <tr key={r.id}>
+            <tr key={r.id} className={scanned?.id === r.id ? 'sel' : ''}>
+              {isMpa && <td>{(r.status === 'FREIGEGEBEN' || r.status === 'GEDRUCKT') && <input type="checkbox" aria-label={`${r.no} für Sammeldruck`} checked={picked[r.id] ?? r.status === 'FREIGEGEBEN'} onChange={(e) => setPicked({ ...picked, [r.id]: e.target.checked })} />}</td>}
               <td className="mono">{r.no}</td>
               <td><b>{r.patient.name}</b><br /><span className="rmeta">{r.medication}, {r.dose} · {r.months} Mt.</span></td>
               <td>{r.pharmacy}</td>
@@ -79,6 +142,18 @@ export function Versand({ ctx }: { ctx: Ctx }) {
       <p className="note">«Versendet» schickt der Apotheke eine HIN-Vorankündigung mit der Rezeptnummer und dem Patienten einen Push. In dieser Demo wird beides nur protokolliert. «Apotheke meldet: eingetroffen» macht im echten Betrieb die Apotheke selbst. Jeder Schritt steht mit Person und Zeit im Protokoll.</p>
       {!isMpa && <p className="note">Versenden kann nur die MPA.</p>}
     </>
+  );
+}
+
+/** Druckrand in 0,5-mm-Schritten (−15 bis +15). */
+function Nudge({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  const set = (v: number) => onChange(Math.max(-15, Math.min(15, Math.round(v * 2) / 2)));
+  return (
+    <span className="nudge" role="group" aria-label={`Druckrand ${label}`}>
+      <button className="sbtn quiet" onClick={() => set(value - 0.5)} aria-label={`${label} minus 0,5 mm`}>−</button>
+      <span className="mono">{value.toFixed(1)} mm</span>
+      <button className="sbtn quiet" onClick={() => set(value + 0.5)} aria-label={`${label} plus 0,5 mm`}>+</button>
+    </span>
   );
 }
 

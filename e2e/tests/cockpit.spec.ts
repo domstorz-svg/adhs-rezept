@@ -105,6 +105,39 @@ test.describe('Praxis-Cockpit', () => {
   });
 });
 
+test.describe('Rezept-Strasse (MPA)', () => {
+  test('Sammeldruck als PDF, Scan setzt «versendet», «Droht Lücke» mit Anruf', async ({ page }) => {
+    await staffLogin(page, /Brunner/);
+    await expect(page.getByRole('heading', { name: 'Rezept-Versand' })).toBeVisible();
+    const batch = page.getByRole('button', { name: /Sammeldruck \(\d+\) als PDF/ });
+    // Freigegebene Rezepte am Standort A gibt es nach dem Fokus-Test oben (oder aus früheren Läufen).
+    if (await batch.isEnabled()) {
+      const [dl] = await Promise.all([page.waitForEvent('download'), batch.click()]);
+      expect(dl.suggestedFilename()).toBe('btm-sammeldruck.pdf');
+      const row = page.locator('tbody tr').filter({ hasText: 'Gedruckt' }).first();
+      await expect(row).toBeVisible();
+      const no = (await row.locator('td.mono').first().textContent())!.trim();
+      const scan = page.getByLabel('Scan: Strichcode oder Formularnummer');
+      await scan.fill(no);
+      await scan.press('Enter');
+      await expect(page.getByText(`Gewählt: ${no}`, { exact: false })).toBeVisible();
+      await scan.fill('ZH 0481 7001');
+      await scan.press('Enter');
+      await expect(page.getByRole('status').filter({ hasText: 'versendet mit Formular ZH 0481 7001' })).toBeVisible();
+    }
+    // Druckrand bleibt pro Arbeitsplatz gespeichert
+    await page.getByRole('button', { name: 'links/rechts plus 0,5 mm' }).click();
+    await expect(page.getByRole('group', { name: 'Druckrand links/rechts' })).toContainText('0.5 mm');
+    await page.getByRole('button', { name: 'links/rechts minus 0,5 mm' }).click();
+
+    await page.getByRole('navigation', { name: 'Cockpit-Bereiche' }).getByRole('button', { name: /Droht Lücke/ }).click();
+    const ben = page.getByRole('article', { name: 'Ben K.' });
+    await expect(ben).toBeVisible(); // Demo: 2 Tage Vorrat, keine Bestellung
+    await ben.getByRole('button', { name: 'Nicht erreicht' }).click();
+    await expect(ben.getByText(/Letzter Anruf: .*nicht erreicht/)).toBeVisible();
+  });
+});
+
 /** Bestellung als Patient über die API (Aktivierung + Bestellung), ohne Oberfläche. */
 async function placeOrder(baseURL: string, p: { code: string; birthYear: number }) {
   const ctx = await request.newContext({ baseURL });

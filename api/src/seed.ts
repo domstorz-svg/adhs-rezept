@@ -62,6 +62,8 @@ export async function seed() {
 
     // Zwei Routine-Fälle für den Routine-Stapel: gleiches Medikament wie zuletzt, Check-in unauffällig, Kontrolle nicht fällig.
     const tim = await patient({ name: 'Tim W.', born: 1989, site: A, pharmacy: see, doctor: keller, med: 'Methylphenidat ret. 18 mg', dose: '1-0-0', supply: 9, control: 60, streak: 300 });
+    // Droht Lücke: 2 Tage Vorrat, keine Bestellung, keine App → die MPA ruft an.
+    await patient({ name: 'Ben K.', born: 1985, site: A, pharmacy: see, doctor: keller, med: 'Methylphenidat ret. 27 mg', dose: '1-0-0', supply: 2, control: 90, streak: 120 });
     const lea = await patient({ name: 'Lea H.', born: 1996, site: A, pharmacy: bahnhof, doctor: keller, med: 'Lisdexamfetamin 40 mg', dose: '1-0-0', supply: 11, control: 30, streak: 150 });
 
     const order = async (x: { no: number; pt: any; at: number; status: State; checkin: object; months: number; supplyAt: number; decided?: number; form?: string; shipped?: number; ready?: number; picked?: number; flags?: string[] }) => {

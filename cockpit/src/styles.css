@@ -79,6 +79,17 @@ kbd { font-family: var(--mono); font-size: 13px; border: 1px solid var(--line); 
 .warn-box.stopp { background: var(--coral-soft); border-color: var(--crit); color: #6e1f17; }
 .warn-box.achtung { background: var(--gold-soft); border-color: #e2c27a; color: #5a3d00; }
 
+.street { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+.street-col { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.street-col input { width: 100%; max-width: 320px; font-family: var(--mono); }
+.nudge { display: inline-flex; align-items: center; gap: 4px; }
+.nudge .sbtn { min-width: 40px; }
+tr.sel td { background: var(--gold-soft); }
+.gap { display: flex; flex-direction: column; gap: 10px; }
+.gap-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 800px) { .street { grid-template-columns: minmax(0, 1fr); } }
+
 /* Fokus-Karte */
 .focus { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: #fff; animation: rise .35s ease both; }
 @keyframes rise { from { opacity: .4; transform: translateY(8px); } to { opacity: 1; transform: none; } }

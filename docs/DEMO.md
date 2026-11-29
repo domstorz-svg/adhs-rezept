@@ -99,20 +99,23 @@ Nur die verschreibende Ärztin kann freigeben. Als Dr. M. Huber (`huber@demo.exa
 
 Abmelden, dann als MPA anmelden: **S. Brunner** (Standort A), **T. Rossi** (B), **L. Graf** (C) oder **N. Weber** (Springerin, B und C). Mia S. aus den Bildern ist an Standort B; Luca M. an Standort A.
 
-1. **Versand** zeigt die freigegebenen Bestellungen.
+1. **Versand** ist die **Rezept-Strasse**: oben zwei Schritte, darunter alle Rezepte zwischen Freigabe und Apotheke.
 
-   <img src="screenshots/cockpit-06-versand.png" width="640" alt="Versand">
+   <img src="screenshots/cockpit-06-versand.png" width="640" alt="Rezept-Strasse">
 
-2. **Drucken** öffnet die Vorlage für das amtliche BtM-Formular. Das Rezept selbst bleibt Papier mit Originalunterschrift.
+2. **Sammeldruck**: Alle freigegebenen Rezepte (vorgewählt, einzeln abwählbar) kommen als ein PDF: je eine Seite fürs amtliche Formular mit Strichcode der Bestellnummer, dazu eine Begleitliste pro Apotheke. Den **Druckrand** (links/rechts, oben/unten in 0,5-mm-Schritten) merkt sich der Arbeitsplatz. Einzeln drucken geht weiterhin mit **Drucken** in der Zeile.
 
    <img src="screenshots/cockpit-07-druckvorlage.png" width="640" alt="Druckvorlage">
 
-3. Nach der Unterschrift der Ärztin **Unterschrieben** klicken. Jede Zeile zeigt immer nur den nächsten Schritt: Drucken → Unterschrieben → Versendet.
-4. Die **Formular-Nummer** des unterschriebenen Rezepts eintragen. **Versendet** wird erst aktiv, wenn eine Nummer drinsteht. In der App steht jetzt «Unterwegs».
+3. Die Ärztin unterschreibt den Stapel. **Scannen**: den Strichcode auf dem Formular scannen (oder `B-2043` eintippen), dann die Formularnummer. Damit ist «versendet» belegt, die Nummer steht im Protokoll. Ohne Scanner geht es Zeile für Zeile: **Unterschrieben**, Formular-Nummer, **Versendet** (erst mit Nummer aktiv).
+4. In der App steht jetzt «Unterwegs».
 5. **Apotheke meldet: eingetroffen** simuliert die Rückmeldung der Apotheke. Im echten Betrieb macht das die Apotheke selbst.
+6. **Droht Lücke** (eigener Bereich mit Zähler): Wer höchstens 2 Tage Vorrat und keine laufende Bestellung hat, steht hier, mit Anruf-Skript. Ergebnis mit einem Klick: erreicht, nicht erreicht, Nachricht hinterlassen. In der Demo: Ben K. (Standort A, als `brunner@demo.example`).
+
+   <img src="screenshots/cockpit-06b-droht-luecke.png" width="640" alt="Droht Lücke">
 
 Hinter jedem Schritt steht die Zustandsmaschine des Bestellkerns (`api/src/orderState.ts`): vorbereitet → gesendet → (Kontrolle) → freigegeben → gedruckt → unterschrieben → versendet → eingetroffen → abgegeben, dazu abgelehnt, zurückgezogen und verfallen. Ein Schritt in falscher Reihenfolge ist nicht möglich, auch nicht direkt in der Datenbank. Jeder Übergang steht mit Person, Zeit und Grund im Protokoll.
-6. Unter **Verwaltung** legt die MPA Patientinnen an und gibt Aktivierungscodes aus. Ist schon ein Gerät angemeldet, bekommt die Person dazu eine Nachricht in der App.
+7. Unter **Verwaltung** legt die MPA Patientinnen an und gibt Aktivierungscodes aus. Ist schon ein Gerät angemeldet, bekommt die Person dazu eine Nachricht in der App.
 
    <img src="screenshots/cockpit-08-verwaltung.png" width="640" alt="Verwaltung der MPA">
 

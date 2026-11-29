@@ -14,6 +14,7 @@ import { OPEN_STATES, SHIPPING_STATES, transition } from '../orderState.js';
 import { supply } from '../supply.js';
 import { LANE_ORDER, triage } from '../triage.js';
 import { RULES, RULESET_VERSION, evaluate, type Warning } from '../rules/index.js';
+import { renderBatch } from '../printBatch.js';
 
 const actorOf = (req: FastifyRequest): Actor => ({ type: 'STAFF', id: req.staff!.id, label: `${req.staff!.display_name} (${roleLabel[req.staff!.role]})` });
 export const roleLabel: Record<Role, string> = { ARZT: 'Ärztin/Arzt', MPA: 'MPA', LEITUNG: 'Praxisleitung', ADMIN: 'Admin' };
@@ -199,7 +200,8 @@ export async function staffRoutes(app: FastifyInstance) {
       const [v] = await q(`select count(*)::int n from rx_order o join patient p on p.id = o.patient_id where o.status = any($3::order_status[]) and ${inScope(1)}`, [...sc, SHIPPING_STATES]);
       const pts = await q(`select p.last_control_at from patient p where ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...sc]);
       const [m] = await q(`select count(*)::int n from message m join patient p on p.id = m.patient_id where m.from_patient and m.read_at is null and ${inScope(1)}`, sc);
-      return { freigabe: f.n, versand: v.n, recall: pts.filter((p) => controlDue(p.last_control_at)).length, nachrichten: m.n };
+      const luecke = u.role === 'ARZT' || u.role === 'MPA' ? (await gaps(u)).length : 0;
+      return { freigabe: f.n, versand: v.n, recall: pts.filter((p) => controlDue(p.last_control_at)).length, nachrichten: m.n, luecke };
     });
 
     // ---- Freigaben ----
@@ -344,10 +346,14 @@ export async function staffRoutes(app: FastifyInstance) {
 
     r.post('/api/staff/orders/:id/ship', { preHandler: allow('MPA') }, async (req) => {
       const { id } = req.params as { id: string };
-      const b = parse(z.object({ formNo: z.string().trim().regex(/^[A-Za-z0-9 \-]{4,30}$/) }), req.body);
+      // confirmSigned: Scan eines gedruckten Formulars aus dem unterschriebenen Stapel belegt auch die Unterschrift.
+      const b = parse(z.object({ formNo: z.string().trim().regex(/^[A-Za-z0-9 \-]{4,30}$/), confirmSigned: z.boolean().optional() }), req.body);
       return tx(async (c) => {
         const o = await one(`select o.*, ph.name pharmacy, ph.hin_address from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id where o.id = $1 and ${inScope(2)} for update of o`, [id, ...scopeParams(req.staff!)], c);
         if (!o) throw new HttpError(404, 'Nicht gefunden');
+        if (o.status === 'GEDRUCKT' && b.confirmSigned) {
+          await transition(c, id, 'UNTERSCHRIEBEN', actorOf(req), { reason: 'Unterschrift beim Scannen bestätigt', action: 'rx.signed', ip: req.ip, set: { signed_by: req.staff!.id, signed_at: new Date() } });
+        }
         await transition(c, id, 'VERSENDET', actorOf(req), {
           reason: 'Original an die Apotheke', action: 'rx.shipped', ip: req.ip,
           details: { formNo: b.formNo, pharmacy: o.pharmacy, hinNotice: `simuliert an ${o.hin_address}` },
@@ -383,6 +389,58 @@ export async function staffRoutes(app: FastifyInstance) {
       });
     };
     r.post('/api/staff/orders/:id/printed', { preHandler: allow('ARZT', 'MPA') }, shippingStep('GEDRUCKT'));
+
+    // Sammeldruck: alle gewählten Rezepte als ein PDF fürs amtliche Formular (Versatz für den Drucker in mm).
+    r.post('/api/staff/print-batch', { preHandler: allow('ARZT', 'MPA') }, async (req, reply) => {
+      const b = parse(z.object({ ids: z.array(z.string().uuid()).min(1).max(50), offsetX: z.number().min(-15).max(15).default(0), offsetY: z.number().min(-15).max(15).default(0) }), req.body);
+      const items = await tx(async (c) => {
+        const rows = await q(
+          `select o.*, p.ref, p.name_enc, p.birth_year, ph.name pharmacy, ph.city pharmacy_city, d.display_name doctor, m.tablets_per_day
+             from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id
+             join staff_user d on d.id = o.decided_by join medication m on m.id = o.medication_id
+            where o.id = any($1::uuid[]) and o.status in ('FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN') and ${inScope(2)} order by ph.name, o.no for update of o`,
+          [b.ids, ...scopeParams(req.staff!)], c);
+        if (rows.length !== new Set(b.ids).size) throw new HttpError(404, 'Nicht alle Rezepte gefunden oder druckbar');
+        for (const o of rows.filter((x) => x.status === 'FREIGEGEBEN')) {
+          await transition(c, o.id, 'GEDRUCKT', actorOf(req), { reason: 'Sammeldruck', action: 'rx.printed', ip: req.ip, set: { printed_by: req.staff!.id, printed_at: new Date() } });
+        }
+        await audit(c, actorOf(req), 'rx.batch_printed', 'rx_order', null, { orders: rows.map((o) => orderNo(o.no)), offset: [b.offsetX, b.offsetY] }, req.ip);
+        return rows.map((o) => ({
+          no: orderNo(o.no), patient: name(o.name_enc), ref: o.ref, birthYear: o.birth_year, medication: o.medication_name, dose: o.dose_schema,
+          quantity: Math.ceil(o.approved_months * 30 * o.tablets_per_day), months: o.approved_months, doctor: o.doctor, pharmacy: `${o.pharmacy}, ${o.pharmacy_city}`, decidedAt: o.decided_at,
+        }));
+      });
+      const pdf = await renderBatch(items, { x: b.offsetX, y: b.offsetY }, config.demoMode);
+      return reply.type('application/pdf').header('content-disposition', 'inline; filename="btm-sammeldruck.pdf"').send(Buffer.from(pdf));
+    });
+
+    // «Droht Lücke»: Vorrat ≤ 2 Tage, keine laufende Bestellung (Stufe 5 der Erinnerungs-Leiter). Mensch vor Maschine.
+    const gaps = async (u: StaffUser) => {
+      const rows = await q(
+        `select p.id, p.ref, p.name_enc, s.name site, d.display_name doctor, p.activated_at, m.tablets_on_hand, m.tablets_per_day, m.counted_at, m.dose_schema, m.pause_weekdays,
+                (select max(g.at) from gap_call g where g.patient_id = p.id) last_call,
+                (select g.outcome from gap_call g where g.patient_id = p.id order by g.at desc limit 1) last_outcome
+           from patient p join medication m on m.patient_id = p.id join site s on s.id = p.site_id join staff_user d on d.id = p.doctor_id
+          where ${inScope(1)} and not exists (select 1 from rx_order o where o.patient_id = p.id
+                and o.status in ('GESENDET','KONTROLLE','FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN'))`, scopeParams(u));
+      return rows.map((p) => ({ p, s: supply(p) })).filter(({ s }) => s.days <= 2).sort((a, b) => a.s.days - b.s.days)
+        .map(({ p, s }) => ({ patientId: p.id, ref: p.ref, name: name(p.name_enc), site: p.site, doctor: p.doctor, supplyDays: s.days, until: s.until, app: !!p.activated_at, lastCall: p.last_call, lastOutcome: p.last_outcome }));
+    };
+    r.get('/api/staff/gaps', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
+      const list = await gaps(req.staff!);
+      await tx((c) => audit(c, actorOf(req), 'gaps.viewed', 'patient', null, { count: list.length }, req.ip));
+      return list;
+    });
+    r.post('/api/staff/patients/:id/gap-call', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
+      const { id } = req.params as { id: string };
+      const b = parse(z.object({ outcome: z.enum(['ERREICHT', 'NICHT_ERREICHT', 'NACHRICHT']) }), req.body);
+      return tx(async (c) => {
+        const p = await patientInScope(c, id, req.staff!);
+        await c.query('insert into gap_call (patient_id, staff_id, outcome) values ($1,$2,$3)', [id, req.staff!.id, b.outcome]);
+        await audit(c, actorOf(req), 'gap.called', 'patient', p.ref, { outcome: b.outcome }, req.ip);
+        return { ok: true };
+      });
+    });
     r.post('/api/staff/orders/:id/signed', { preHandler: allow('ARZT', 'MPA') }, shippingStep('UNTERSCHRIEBEN'));
 
     // ---- Kontrollen ----

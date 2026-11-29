@@ -107,6 +107,7 @@ Bekannte Restrisiken (vor Pilot klären):
 - **Personal ohne Standort** (Ärztin/MPA) sieht keine fremden Patienten statt alle.
 - **Fremde Bestellungen** liefern 404 statt 403.
 - **TRUST_PROXY=true** bleibt möglich, warnt aber; empfohlen ist die Proxy-IP.
+- **Formular-Layout**: Die Feldpositionen im Sammeldruck (`api/src/printBatch.ts`, `FORM`) sind ein Platzhalter. Das echte amtliche Formular lag nicht vor; vor dem Einsatz mit einem Original abgleichen. Der Strichcode trägt nur die Bestellnummer, keine Patientendaten.
 - **Push**: Standard `PUSH_PROVIDER=log` (nichts verlässt den Server). Der Expo-Versand ist eingebaut, aber nur mit ausdrücklicher Einstellung aktiv, weil er Dienste ausserhalb der Schweiz nutzt.
 - **Design**: Der klickbare Prototyp war von dieser Umgebung aus nicht erreichbar. Der Feinschliff folgt den Farben, Schriften und Mustern, die bereits aus dem Prototyp im Code stehen (tiefes Grün, warmes Gelb, Lexend/Outfit, «Du bist dran / Praxis ist dran», Tablettenreihe, Fokus-Karte), und gängigen ADHS-Prinzipien (Fehler verhindern, Zeit sichtbar machen, keine Beschämung, wenig Reize). Abgleich mit dem Prototyp bitte noch von Hand.
 - **Demo-Datenbank** wurde für die neuen Demo-Konten zurückgesetzt (nur Demo-Daten).
@@ -131,6 +132,7 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 | 4 | Erinnerungs-Leiter | fertig: Stufen −10/−7/−5/−2 an Ankern, Europe/Zurich, Ruhezeit 21–7, max. 1 pro Tag, Ende bei Bestellung, «Später» nur mit Ankern, Push ohne Inhalt (Expo; Demo: nur Protokoll), Status-Pushs, App lädt bei Push statt alle 8 s |
 | 5 | Cockpit Fokus-Strasse | fertig: Ampel Notfall > Auffälligkeit > Routine mit «Warum steht das oben?», Routine-Stapel mit Einzel-F pro Zeile, Tasten F/K/N/→/Z, ⌘K, Position gemerkt, Zeit pro Entscheidung gespeichert (mit Spur) |
 | 6 | Warnstufen als Regeltabelle | fertig: Stopp/Achtung/Info, eine Regel pro Datei mit Version (`api/src/rules/`), Regelwerk-Version im Protokoll, Stopp nur mit verschlüsselter Begründung, Bericht «übergangene Warnungen» pro Monat (Ärztin, Leitung) |
+| 7 | Rezept-Strasse | fertig: Sammeldruck als PDF (Formularseiten mit Code-128-Strichcode, Begleitliste pro Apotheke, Druckrand einstellbar), Scan von Strichcode und Formularnummer setzt «versendet», «Droht Lücke» mit Anruf-Skript und Ergebnis |
 
 ## Zusammenfassung Nachtarbeit (29./30.11.2026)
 

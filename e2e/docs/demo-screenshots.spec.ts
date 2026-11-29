@@ -119,7 +119,7 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await mpa.getByRole('button', { name: /^Versand/ }).click();
   const row = mpa.locator('tr', { hasText: name }).first();
   await expect(row).toBeVisible();
-  await shot(mpa, 'cockpit-06-versand');
+  await shot(mpa, 'cockpit-06-versand', true);
   const [print] = await Promise.all([mpa.context().waitForEvent('page'), row.getByRole('button', { name: 'Drucken' }).click()]);
   await expect(print.getByRole('heading', { name: /Vorlage/ })).toBeVisible();
   await shot(print, 'cockpit-07-druckvorlage');
@@ -135,6 +135,13 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await expect(mpa.getByRole('heading', { name: 'Verwaltung' })).toBeVisible();
   await shot(mpa, 'cockpit-08-verwaltung');
   await mpa.context().close();
+  // «Droht Lücke» an Standort A (Ben K., 2 Tage, ohne Bestellung)
+  const br = await cockpit(browser, /Brunner/);
+  await br.getByRole('navigation', { name: 'Cockpit-Bereiche' }).getByRole('button', { name: /Droht Lücke/ }).click();
+  await expect(br.getByRole('article', { name: 'Ben K.' })).toBeVisible();
+  await br.getByText('Anruf-Skript').click();
+  await shot(br, 'cockpit-06b-droht-luecke');
+  await br.context().close();
 
   // 7) App: abholen
   await app.reload();
