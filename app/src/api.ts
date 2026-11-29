@@ -12,12 +12,13 @@ let onLocked: () => void = () => {};
 export const setToken = (t: string | null) => { token = t; };
 export const setOnLocked = (fn: () => void) => { onLocked = fn; };
 
-export async function api<T = any>(path: string, body?: unknown, auth = true): Promise<T> {
+/** background: automatische Abfrage (Polling), verlängert die Sitzung nicht. */
+export async function api<T = any>(path: string, body?: unknown, auth = true, background = false): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${BASE}/api/patient${path}`, {
       method: body !== undefined ? 'POST' : 'GET',
-      headers: { 'x-requested-with': 'app', ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(auth && token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: { 'x-requested-with': 'app', ...(background ? { 'x-background': '1' } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(auth && token ? { authorization: `Bearer ${token}` } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {

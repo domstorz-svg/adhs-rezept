@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
-    "test:chrome": "PW_CHANNEL=chrome playwright test"
+    "test:chrome": "PW_CHANNEL=chrome playwright test",
+    "docs:screenshots": "PW_CHANNEL=chrome playwright test --config playwright.docs.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.58.0",

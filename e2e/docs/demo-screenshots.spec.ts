@@ -1,0 +1,156 @@
+import { devices, expect, test, type Browser, type Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { staffApi, staffLogin, typePin } from '../tests/helpers';
+
+// Klickt den ganzen Ablauf einmal durch und legt Screenshots für docs/DEMO.md ab.
+// Legt eine erfundene Demo-Patientin «Mia S.» an (Standort B, Ärztin Keller).
+const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'screenshots');
+mkdirSync(OUT, { recursive: true });
+
+const desktop = { viewport: { width: 1280, height: 860 }, deviceScaleFactor: 1 };
+const phone = { ...devices['Pixel 7'], deviceScaleFactor: 2 };
+const shot = (page: Page, name: string, full = false) => page.screenshot({ path: join(OUT, `${name}.png`), fullPage: full, animations: 'disabled' });
+
+async function cockpit(browser: Browser, who: RegExp) {
+  const ctx = await browser.newContext({ ...desktop, locale: 'de-CH', timezoneId: 'Europe/Zurich', reducedMotion: 'reduce' });
+  const page = await ctx.newPage();
+  await staffLogin(page, who);
+  return page;
+}
+
+test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
+  // 1) MPA legt die Patientin an (über die API, damit der Rundgang reproduzierbar ist).
+  const rossi = await staffApi(baseURL!, 'rossi@demo.example');
+  const meta = await (await rossi.get('/api/staff/meta')).json();
+  const keller = meta.doctors.find((d: any) => /Keller/.test(d.display_name));
+  const name = `Mia S. ${Math.random().toString(36).slice(2, 4).toUpperCase()}`;
+  const r = await rossi.post('/api/staff/patients', { data: { name, birthYear: 1996, siteId: meta.sites[0].id, pharmacyId: meta.pharmacies[0].id, doctorId: keller.id, medication: 'Methylphenidat ret. 36 mg', doseSchema: '1-0-0', tabletsOnHand: 6 } });
+  expect(r.status(), await r.text()).toBe(200);
+  const { activationCode } = await r.json();
+
+  // 2) Patienten-App: aktivieren
+  const appCtx = await browser.newContext({ ...phone, locale: 'de-CH', timezoneId: 'Europe/Zurich', reducedMotion: 'reduce' });
+  const app = await appCtx.newPage();
+  await app.goto('/app/');
+  await expect(app.getByText("Los geht's")).toBeVisible();
+  await shot(app, 'app-01-start');
+  await app.getByText("Los geht's").click();
+  await app.getByLabel('Aktivierungscode').fill(activationCode);
+  await shot(app, 'app-02-code');
+  await app.getByText('Weiter').click();
+  await app.getByLabel('Jahrgang').fill('1996');
+  await app.getByText('Weiter').click();
+  await typePin(app, '48');
+  await shot(app, 'app-03-pin');
+  await typePin(app, '2913');
+  await app.waitForTimeout(300);
+  await typePin(app, '482913');
+  await expect(app.getByText(/Dein Vorrat reicht bis|Praxis ist dran|Liegt bereit/)).toBeVisible();
+  await app.waitForTimeout(400);
+  await shot(app, 'app-04-heute');
+
+  // 3) Nachbestellen in 4 Fragen
+  await app.getByText('Nachbestellen').click();
+  await expect(app.getByText('Frage 1 von 4')).toBeVisible();
+  await shot(app, 'app-05-frage1');
+  await app.getByText('gut', { exact: true }).click();
+  await expect(app.getByText('Frage 2 von 4')).toBeVisible();
+  await app.getByText('keine', { exact: true }).click();
+  await expect(app.getByText('Frage 3 von 4')).toBeVisible();
+  await app.getByText('gut', { exact: true }).click();
+  await expect(app.getByText('Frage 4 von 4')).toBeVisible();
+  await app.getByText('1 Monat', { exact: true }).click();
+  await expect(app.getByText('Fast fertig')).toBeVisible();
+  await shot(app, 'app-06-zusammenfassung');
+  await app.getByText('Senden', { exact: true }).click();
+  await expect(app.getByText(/Gesendet\./)).toBeVisible();
+  await shot(app, 'app-07-gesendet');
+  await app.getByText('Zur Übersicht').click();
+  await expect(app.getByText('Praxis ist dran')).toBeVisible();
+  await shot(app, 'app-08-status-aerztin');
+
+  // 4) Cockpit: Anmeldung (Bilder der Anmeldeseite ohne echte Anmeldung)
+  const loginCtx = await browser.newContext({ ...desktop, locale: 'de-CH' });
+  const lp = await loginCtx.newPage();
+  await lp.goto('/');
+  await expect(lp.getByRole('button', { name: /Keller/ })).toBeVisible();
+  await shot(lp, 'cockpit-01-login');
+  await loginCtx.close();
+
+  // 5) Ärztin: Fokus-Freigabe
+  const doc = await cockpit(browser, /Keller/);
+  await expect(doc.getByRole('heading', { name: 'Freigaben' })).toBeVisible();
+  await doc.getByRole('button', { name: 'Liste' }).click();
+  await expect(doc.locator('.list')).toBeVisible();
+  await shot(doc, 'cockpit-02-freigaben-liste');
+  await doc.getByRole('button', { name: new RegExp(name) }).click();
+  await expect(doc.locator('.fname')).toHaveText(name);
+  await shot(doc, 'cockpit-03-fokus');
+  await doc.keyboard.press('f');
+  await expect(doc.locator('.undo')).toBeVisible();
+  await shot(doc, 'cockpit-04-rueckgaengig');
+  await expect(doc.getByRole('status').filter({ hasText: `${name}: freigegeben` })).toBeVisible({ timeout: 10_000 });
+  await doc.getByRole('button', { name: /Kontrollen/ }).click();
+  await expect(doc.getByRole('heading', { name: 'Kontrollen' })).toBeVisible();
+  await shot(doc, 'cockpit-05-kontrollen');
+  await doc.context().close();
+
+  // 6) App zeigt «Unterwegs»/«Ärztin» aktualisiert, MPA versendet
+  const mpa = await cockpit(browser, /Weber/);
+  await mpa.getByRole('button', { name: /^Versand/ }).click();
+  const row = mpa.locator('tr', { hasText: name });
+  await expect(row).toBeVisible();
+  await shot(mpa, 'cockpit-06-versand');
+  const [print] = await Promise.all([mpa.context().waitForEvent('page'), row.getByRole('button', { name: 'Drucken' }).click()]);
+  await expect(print.getByRole('heading', { name: /Vorlage/ })).toBeVisible();
+  await shot(print, 'cockpit-07-druckvorlage');
+  await print.close();
+  await row.getByLabel('Formular-Nummer').fill('ZH 0481 2299');
+  await row.getByRole('button', { name: 'Versendet' }).click();
+  await expect(row.getByRole('button', { name: /bereit/ })).toBeVisible();
+  await row.getByRole('button', { name: /bereit/ }).click();
+  await expect(row).toContainText('Liegt bereit');
+  await mpa.getByRole('button', { name: /^Verwaltung/ }).click();
+  await expect(mpa.getByRole('heading', { name: 'Verwaltung' })).toBeVisible();
+  await shot(mpa, 'cockpit-08-verwaltung');
+  await mpa.context().close();
+
+  // 7) App: abholen
+  await app.reload();
+  await typePin(app, '482913');
+  await expect(app.getByText(/Liegt bereit/)).toBeVisible();
+  await shot(app, 'app-09-bereit');
+  await app.getByText('Abgeholt', { exact: true }).click();
+  await expect(app.getByText(/Vorrat bis/)).toBeVisible();
+  await shot(app, 'app-10-abgeholt');
+  await app.getByText('Zur Übersicht').click();
+  await app.getByRole('tab', { name: /Termine/ }).click();
+  await expect(app.getByText('Freie Video-Kontrollen')).toBeVisible();
+  await shot(app, 'app-11-termine');
+  await app.getByRole('tab', { name: /Nachrichten/ }).click();
+  await shot(app, 'app-12-nachrichten');
+  await app.getByRole('tab', { name: /Ich/ }).click();
+  await expect(app.getByText('Angemeldete Geräte')).toBeVisible();
+  await shot(app, 'app-13-ich');
+  await appCtx.close();
+
+  // 8) Praxisleitung und Admin
+  const lead = await cockpit(browser, /Meier/);
+  await expect(lead.getByRole('heading', { name: /Auswertung/ })).toBeVisible();
+  await shot(lead, 'cockpit-09-auswertung');
+  await lead.getByRole('button', { name: 'BtM-Übersicht' }).click();
+  await expect(lead.getByText('Für die Praxisleitung pseudonymisiert.')).toBeVisible();
+  await shot(lead, 'cockpit-10-btm');
+  await lead.getByRole('button', { name: 'Protokoll' }).click();
+  await expect(lead.getByText(/Hash-Kette geprüft/)).toBeVisible();
+  await shot(lead, 'cockpit-11-protokoll');
+  await lead.context().close();
+
+  const admin = await cockpit(browser, /IT-Admin/);
+  await expect(admin.getByRole('heading', { name: 'Praxis-Konten' })).toBeVisible();
+  await shot(admin, 'cockpit-12-admin', true);
+  await admin.context().close();
+  await rossi.dispose();
+});

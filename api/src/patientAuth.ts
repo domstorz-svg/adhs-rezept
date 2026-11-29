@@ -3,6 +3,7 @@ import { config } from './config.js';
 import { one, pool } from './db.js';
 import { sha256 } from './crypto.js';
 import { HttpError } from './http.js';
+import { isBackground } from './staffAuth.js';
 
 export type PatientCtx = { patient_id: string; device_id: string; ref: string };
 declare module 'fastify' {
@@ -22,6 +23,6 @@ export async function requirePatient(req: FastifyRequest) {
     await pool.query('update patient_session set revoked_at = now() where id = $1', [s.id]);
     throw new HttpError(401, 'Sitzung abgelaufen', 'EXPIRED');
   }
-  await pool.query('update patient_session set last_seen_at = now() where id = $1', [s.id]);
+  if (!isBackground(req)) await pool.query('update patient_session set last_seen_at = now() where id = $1', [s.id]);
   req.patient = { patient_id: s.patient_id, device_id: s.device_id, ref: s.ref };
 }

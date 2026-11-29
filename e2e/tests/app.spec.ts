@@ -18,11 +18,19 @@ test.describe('Patienten-App (Web-Vorschau)', () => {
     await expect(page.getByText('Frage 4 von 4')).toBeVisible();
     await page.getByText('1 Monat', { exact: true }).click();
     await expect(page.getByText('Fast fertig')).toBeVisible();
+    // Antwort in der Zusammenfassung ändern, ohne alles neu zu beantworten
+    await page.getByRole('button', { name: /Schlaf: gut\. Ändern/ }).click();
+    await expect(page.getByText('Frage 3 von 4')).toBeVisible();
+    await page.getByText('mittel', { exact: true }).click();
+    await expect(page.getByText('Fast fertig')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Schlaf: mittel/ })).toBeVisible();
     await page.getByText('Senden', { exact: true }).click();
     await expect(page.getByText('Du musst jetzt nichts mehr tun.', { exact: false })).toBeVisible();
 
     await page.getByText('Zur Übersicht').click();
     await expect(page.getByText('Praxis ist dran')).toBeVisible();
+    await expect(page.getByText(/^Gesendet .* um \d\d:\d\d/)).toBeVisible();
+    await expect(page.getByText(/0 Tage ohne Lücke/)).toHaveCount(0);
   });
 
   test('Sperren, falsche PIN zählt herunter, richtige entsperrt', async ({ page, baseURL }) => {
@@ -34,7 +42,7 @@ test.describe('Patienten-App (Web-Vorschau)', () => {
     await typePin(page, '111112');
     await expect(page.getByText(/PIN falsch\. Noch 4 Versuche/)).toBeVisible();
     await typePin(page, '730514');
-    await expect(page.getByText(/Tage ohne Lücke/)).toBeVisible();
+    await expect(page.getByText(/Dein Vorrat reicht bis|Praxis ist dran|Liegt bereit/)).toBeVisible();
   });
 
   test('Web-Vorschau: kein Geräte-Geheimnis im Browser-Speicher, Entsperren nach Neuladen', async ({ page, baseURL }) => {
@@ -50,6 +58,6 @@ test.describe('Patienten-App (Web-Vorschau)', () => {
     await page.reload();
     await expect(page.getByText('App entsperren')).toBeVisible();
     await typePin(page, '730514');
-    await expect(page.getByText(/Tage ohne Lücke/)).toBeVisible();
+    await expect(page.getByText(/Dein Vorrat reicht bis|Praxis ist dran|Liegt bereit/)).toBeVisible();
   });
 });

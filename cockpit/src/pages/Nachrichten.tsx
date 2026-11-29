@@ -6,7 +6,7 @@ type T = { patientId: string; ref: string; name: string; lastAt: string; unread:
 type M = { id: string; fromPatient: boolean; staff: string | null; body: string; at: string };
 
 export function Nachrichten({ ctx }: { ctx: Ctx }) {
-  const threads = useLoad<T[]>(() => api('/messages'), [], 15_000);
+  const threads = useLoad<T[]>((bg) => api('/messages', { background: bg }), [], 15_000);
   const [sel, setSel] = useState<string | null>(null);
   const active = sel ?? threads.data?.[0]?.patientId ?? null;
   return (

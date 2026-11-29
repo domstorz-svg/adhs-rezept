@@ -221,6 +221,21 @@ describe('Sitzungen Praxis', () => {
     }
   });
 
+  test('automatische Abfragen (x-background) halten die Sitzung nicht am Leben', async () => {
+    const c = await login('rossi@demo.example');
+    const sid = `(select id from staff_session where user_id = (select id from staff_user where email = 'rossi@demo.example') and stage = 'FULL' and revoked_at is null order by created_at desc limit 1)`;
+    await pool.query(`update staff_session set last_seen_at = now() - interval '14 minutes' where id = ${sid}`);
+    const bg = await app.inject({ url: '/api/staff/overview', headers: { cookie: c, 'x-background': '1' } });
+    assert.equal(bg.statusCode, 200);
+    const age = async () => (await one(`select extract(epoch from now() - last_seen_at)::int s from staff_session where id = ${sid}`)).s as number;
+    assert.ok((await age()) >= 14 * 60 - 5, 'Hintergrund-Abfrage verlängert nicht');
+    await pool.query(`update staff_session set last_seen_at = now() - interval '16 minutes' where id = ${sid}`);
+    assert.equal((await app.inject({ url: '/api/staff/overview', headers: { cookie: c, 'x-background': '1' } })).statusCode, 401, 'nach 15 Min. auch für Abfragen zu');
+    const c2 = await login('rossi@demo.example');
+    assert.equal((await get('/api/staff/overview', c2)).statusCode, 200);
+    assert.ok((await age()) < 5, 'normale Anfrage verlängert');
+  });
+
   test('Höchstdauer: auch eine aktive Sitzung endet nach 12 Stunden', async () => {
     const c = await login('brunner@demo.example');
     await pool.query(`update staff_session set expires_at = now() - interval '1 second' where user_id = (select id from staff_user where email = 'brunner@demo.example') and revoked_at is null`);
@@ -291,6 +306,14 @@ describe('Sitzungen Patienten-App', () => {
     assert.equal(r.json().code, 'EXPIRED');
     const u = await app.inject({ method: 'POST', url: '/api/patient/unlock', payload: { deviceId: d.deviceId, deviceSecret: d.deviceSecret, pin: '482913' }, remoteAddress: freshIp() });
     assert.equal(u.statusCode, 200);
+  });
+
+  test('App: automatische Abfragen verlängern die Sitzung nicht', async () => {
+    const d = await activate(await newCode('P-1001'), 1991);
+    await pool.query(`update patient_session set last_seen_at = now() - interval '29 minutes' where device_id = $1`, [d.deviceId]);
+    assert.equal((await app.inject({ url: '/api/patient/home', headers: { ...P(d.token), 'x-background': '1' } })).statusCode, 200);
+    await pool.query(`update patient_session set last_seen_at = last_seen_at - interval '2 minutes' where device_id = $1`, [d.deviceId]);
+    assert.equal((await app.inject({ url: '/api/patient/home', headers: { ...P(d.token), 'x-background': '1' } })).statusCode, 401);
   });
 
   test('Abmelden macht das Token wertlos', async () => {

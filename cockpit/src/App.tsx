@@ -58,7 +58,7 @@ export function App() {
   useEffect(() => { loadMe(); }, [loadMe]);
 
   const refreshCounts = useCallback(() => {
-    api('/overview').then(setCounts).catch(() => {});
+    api('/overview', { background: true }).then(setCounts).catch(() => {});
   }, []);
   useEffect(() => {
     if (!me) return;
@@ -119,7 +119,46 @@ export function App() {
         </p>
       </div>
       {toastMsg && <div className="toast" role="status">{toastMsg}</div>}
+      <IdleWarning minutes={me.idleMinutes} />
     </>
+  );
+}
+
+/**
+ * Sanfte Vorwarnung vor der automatischen Abmeldung: Eine Minute vorher erscheint ein Hinweis mit grossem Knopf.
+ * Aktivität = Tastatur, Klick, Scrollen. Aktivität meldet sich höchstens einmal pro Minute beim Server (verlängert die Sitzung);
+ * Abfragen im Hintergrund zählen nicht.
+ */
+function IdleWarning({ minutes }: { minutes: number }) {
+  const lastInput = useRef(Date.now());
+  const lastPing = useRef(Date.now());
+  const [left, setLeft] = useState<number | null>(null);
+  const ended = useRef(false);
+  useEffect(() => {
+    const onInput = () => {
+      lastInput.current = Date.now();
+      if (Date.now() - lastPing.current > 60_000) { lastPing.current = Date.now(); api('/auth/me').catch(() => {}); }
+    };
+    const evts = ['keydown', 'pointerdown', 'wheel', 'touchstart'] as const;
+    evts.forEach((e) => window.addEventListener(e, onInput, { passive: true }));
+    const t = window.setInterval(() => {
+      const remaining = Math.round((lastPing.current + minutes * 60_000 - Date.now()) / 1000);
+      const idle = Date.now() - lastInput.current;
+      setLeft(idle > 60_000 && remaining <= 60 ? Math.max(0, remaining) : null);
+      if (remaining <= 0 && !ended.current) {
+        ended.current = true;
+        const detail = `Du wurdest nach ${minutes} Minuten ohne Aktivität abgemeldet. Bitte neu anmelden.`;
+        void post('/auth/logout').catch(() => {}).finally(() => window.dispatchEvent(new CustomEvent('session-lost', { detail })));
+      }
+    }, 1000);
+    return () => { evts.forEach((e) => window.removeEventListener(e, onInput)); window.clearInterval(t); };
+  }, [minutes]);
+  if (left === null) return null;
+  return (
+    <div className="idle" role="alertdialog" aria-live="assertive" aria-label="Abmeldung in Kürze">
+      <span>Noch <b>{left} Sekunden</b>, dann wirst du aus Sicherheitsgründen abgemeldet.</span>
+      <button className="btn go" onClick={() => { lastInput.current = Date.now(); lastPing.current = Date.now(); api('/auth/me').catch(() => {}); setLeft(null); }}>Weiterarbeiten</button>
+    </div>
   );
 }
 
@@ -134,18 +173,20 @@ export function useEscape(onClose: () => void) {
   }, []);
 }
 
-export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = [], pollMs?: number) {
+/** Lädt Daten; bei pollMs wiederholt im Hintergrund (fn bekommt dann background = true und verlängert die Sitzung nicht). */
+export function useLoad<T>(fn: (background: boolean) => Promise<T>, deps: unknown[] = [], pollMs?: number) {
   const [data, setData] = useState<T | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
-  const reload = useCallback(() => {
-    fn().then((d) => { setData(d); setError(null); }).catch((e: ApiError) => setError(e.message));
+  const load = useCallback((background: boolean) => {
+    fn(background).then((d) => { setData(d); setError(null); }).catch((e: ApiError) => setError(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
+  const reload = useCallback(() => load(false), [load]);
   useEffect(() => {
     reload();
     if (!pollMs) return;
-    const t = window.setInterval(reload, pollMs);
+    const t = window.setInterval(() => load(true), pollMs);
     return () => window.clearInterval(t);
-  }, [reload, pollMs]);
+  }, [reload, load, pollMs]);
   return { data, error, reload, setData };
 }

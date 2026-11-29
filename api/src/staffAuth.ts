@@ -46,11 +46,15 @@ export async function requireStaff(req: FastifyRequest) {
   // einen eigenen Header, den fremde Seiten ohne CORS-Freigabe nicht setzen können.
   if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'cockpit') throw new HttpError(403, 'CSRF-Prüfung fehlgeschlagen');
   const s = await loadSession(req, 'FULL');
-  await pool.query('update staff_session set last_seen_at = now() where id = $1', [s.id]);
+  // Automatische Abfragen im Hintergrund (Zähler, Listen) verlängern die Sitzung nicht, sonst griffe die Inaktivitäts-Sperre nie.
+  if (!isBackground(req)) await pool.query('update staff_session set last_seen_at = now() where id = $1', [s.id]);
   // Fail-safe: Ärztin/MPA ohne Standort sehen keine fremden Patienten (leere Liste), nie «alle».
   const site_ids = s.role === 'LEITUNG' || s.role === 'ADMIN' ? null : (s.site_ids ?? []);
   req.staff = { id: s.user_id, email: s.email, display_name: s.display_name, role: s.role, site_ids, session_id: s.id };
 }
+
+/** Vom Client markierte Hintergrund-Abfrage (Polling), keine Aktivität der Person. */
+export const isBackground = (req: FastifyRequest) => req.headers['x-background'] === '1';
 
 export function allow(...roles: Role[]) {
   return async (req: FastifyRequest) => {

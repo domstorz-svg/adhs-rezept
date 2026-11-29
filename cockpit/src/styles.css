@@ -130,6 +130,7 @@ tr:last-child td { border-bottom: 0; }
 .undo { position: relative; overflow: hidden; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: var(--forest); color: #fff; border-radius: 14px; padding: 12px 14px 14px 16px; animation: rise .2s ease both; }
 .undo b { font-weight: 600; }
 .undo .sbtn kbd { font-family: var(--mono); font-size: 13px; border: 1px solid currentColor; border-radius: 5px; padding: 0 5px; margin-left: 4px; opacity: .8; }
+.idle { position: fixed; left: 50%; top: 46px; transform: translateX(-50%); z-index: 30; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: center; background: var(--paper); color: var(--ink); border: 2px solid var(--sun); border-radius: 16px; padding: 14px 16px; box-shadow: 0 18px 40px -14px rgba(0,0,0,.55); max-width: calc(100% - 32px); }
 .undo-bar { position: absolute; left: 0; bottom: 0; height: 4px; width: 100%; background: var(--sun); transform-origin: left; animation: shrink linear both; }
 @keyframes shrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 .modal-bg { position: fixed; inset: 0; background: rgba(3,20,13,.55); display: grid; place-items: center; padding: 16px; z-index: 30; }

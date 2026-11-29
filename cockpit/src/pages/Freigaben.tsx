@@ -20,7 +20,7 @@ const UNDO_MS = 5000;
 type Pending = { id: string; name: string; kind: 'approve' | 'control'; body: object; timer: number };
 
 export function Freigaben({ ctx }: { ctx: Ctx }) {
-  const { data, error, reload } = useLoad<Order[]>(() => api('/orders/open'), [], 15_000);
+  const { data, error, reload } = useLoad<Order[]>((bg) => api('/orders/open', { background: bg }), [], 15_000);
   const [mode, setMode] = useState<'fokus' | 'liste'>('fokus');
   const [selected, setSelected] = useState<string | null>(null);
   const [done, setDone] = useState(0);

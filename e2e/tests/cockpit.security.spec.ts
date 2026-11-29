@@ -51,6 +51,29 @@ test.describe('Cockpit: Rollen und Sicherheit', () => {
     await rossi.dispose(); await pt.dispose();
   });
 
+  test('Inaktivität: Vorwarnung eine Minute vorher, «Weiterarbeiten» hält die Sitzung, sonst Abmeldung mit Erklärung', async ({ page }) => {
+    await page.clock.install();
+    await staffLogin(page, /Graf/);
+    await expect(page.getByRole('heading', { name: 'Rezept-Versand' })).toBeVisible();
+    // Fehler verhindern: «Versendet» erst mit Formular-Nummer.
+    const ship = page.getByRole('button', { name: 'Versendet' }).first();
+    if (await ship.count()) {
+      await expect(ship).toBeDisabled();
+      await page.getByLabel('Formular-Nummer').first().fill('ZH 0481 9999');
+      await expect(ship).toBeEnabled();
+      await page.getByLabel('Formular-Nummer').first().fill('');
+    }
+    await page.clock.fastForward('14:05');
+    const warn = page.getByRole('alertdialog', { name: 'Abmeldung in Kürze' });
+    await expect(warn).toBeVisible();
+    await expect(warn).toContainText('Sekunden');
+    await warn.getByRole('button', { name: 'Weiterarbeiten' }).click();
+    await expect(warn).toHaveCount(0);
+    await page.clock.fastForward('16:00');
+    await expect(page.getByText(/ohne Aktivität abgemeldet/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Weiter' })).toBeVisible();
+  });
+
   test('Sicherheits-Header auf Cockpit und App, Cookie nicht für JavaScript lesbar', async ({ page, baseURL }) => {
     for (const path of ['/', '/app/']) {
       const r = await page.request.get(path);

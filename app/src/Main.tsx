@@ -19,10 +19,10 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
   const [view, setView] = useState<View_>({ kind: 'tab' });
   const [home, setHome] = useState<Home | null>(null);
 
-  const load = useCallback(() => { api<Home>('/home').then(setHome).catch(() => {}); }, []);
+  const load = useCallback((background = false) => { api<Home>('/home', undefined, true, background).then(setHome).catch(() => {}); }, []);
   useEffect(() => {
     load();
-    const t = setInterval(load, 8000); // im echten Betrieb: Push ohne Inhalt statt Abfragen
+    const t = setInterval(() => load(true), 8000); // im echten Betrieb: Push ohne Inhalt statt Abfragen
     return () => clearInterval(t);
   }, [load]);
 
@@ -115,6 +115,8 @@ function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; r
         <Whose you={false} />
         <Big>{txt[o.status]}</Big>
         <Track status={o.status} />
+        {/* Zeitanker gegen das «Wie lange schon?»: wann gesendet, wann zuletzt etwas passiert ist. */}
+        <T style={m.capText}>Gesendet {fmtShort(o.createdAt)} um {fmtTime(o.createdAt)}{o.updatedAt !== o.createdAt ? ` · zuletzt bewegt ${fmtShort(o.updatedAt)} ${fmtTime(o.updatedAt)}` : ''}</T>
         <T style={m.hint}>Du musst nichts tun. Du bekommst eine Mitteilung, sobald es bereitliegt.</T>
       </Card>
     );
@@ -124,7 +126,8 @@ function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; r
     <View style={{ gap: 14 }}>
       <View style={m.greet}>
         <T style={{ color: C.mutedD }}>{greeting()}, {home.firstName}</T>
-        <View style={m.streak}><View style={m.streakDot} /><T style={{ color: '#fff', fontSize: 14 }}>{home.streakDays} Tage ohne Lücke</T></View>
+        {/* Keine «0 Tage»: Neustart ohne Beschämung, die Reihe zählt erst ab Tag 1. */}
+        {home.streakDays > 0 && <View style={m.streak}><View style={m.streakDot} /><T style={{ color: '#fff', fontSize: 14 }}>{home.streakDays} {home.streakDays === 1 ? 'Tag' : 'Tage'} ohne Lücke</T></View>}
       </View>
       {card}
       <Pressable style={m.mini} onPress={() => go('termine')} accessibilityRole="button">
@@ -132,7 +135,7 @@ function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; r
         <Text style={m.arrow}>›</Text>
       </Pressable>
       <Pressable style={m.mini} onPress={() => go('nachrichten')} accessibilityRole="button">
-        <View><T style={{ color: '#fff' }}>Nachrichten</T><T style={m.miniSub}>{home.unreadMessages ? `${home.unreadMessages} neu von der Praxis` : `${home.messages} insgesamt`}</T></View>
+        <View><T style={{ color: '#fff' }}>Nachrichten</T><T style={m.miniSub}>{home.unreadMessages ? `${home.unreadMessages} neu von der Praxis` : 'Nichts Neues'}</T></View>
         <Text style={m.arrow}>›</Text>
       </Pressable>
       <Text style={m.demo}>Demo · erfundene Beispieldaten</Text>
@@ -150,11 +153,17 @@ function Flow({ home, onCancel, onSent, toast }: { home: Home; onCancel: () => v
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const advancing = useRef(false); // Doppeltipp darf keine Frage überspringen
+  const editing = useRef(false); // aus der Zusammenfassung geändert: danach direkt zurück dorthin
   const pick = (k: string, v: string) => {
     if (advancing.current) return;
     advancing.current = true;
     setDraft({ ...draft, [k]: v });
-    setTimeout(() => { setStep((s) => s + 1); advancing.current = false; }, 320);
+    setTimeout(() => {
+      const back = editing.current; // vor dem Zurücksetzen lesen (der Updater läuft erst beim Rendern)
+      editing.current = false;
+      setStep((s) => (back ? Q.length : s + 1));
+      advancing.current = false;
+    }, 320);
   };
   const send = async () => {
     setBusy(true);
@@ -166,7 +175,7 @@ function Flow({ home, onCancel, onSent, toast }: { home: Home; onCancel: () => v
   return (
     <View style={{ gap: 16 }}>
       <View style={m.fhead}>
-        <Pressable accessibilityRole="button" onPress={() => (step === 0 ? onCancel() : setStep(step - 1))}><Text style={m.back}>‹ {step ? 'Zurück' : 'Abbrechen'}</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => { if (editing.current) { editing.current = false; setStep(Q.length); } else if (step === 0) onCancel(); else setStep(step - 1); }}><Text style={m.back}>‹ {step ? 'Zurück' : 'Abbrechen'}</Text></Pressable>
         <View style={{ alignItems: 'flex-end', gap: 6 }}>
           <Dots total={Q.length + 1} at={step} />
           <Text style={m.stepTxt}>{step < Q.length ? `Frage ${step + 1} von ${Q.length}` : 'Fast fertig'}</Text>
@@ -184,9 +193,10 @@ function Flow({ home, onCancel, onSent, toast }: { home: Home; onCancel: () => v
           <Text accessibilityRole="header" style={m.q}>Alles <Text style={{ fontFamily: F.displayBold, color: C.sun }}>richtig?</Text></Text>
           <View style={m.sum}>
             <Row k="Medikament" v={`${home.medication.name}, ${home.medication.dose}`} />
-            {Q.map((q) => <Row key={q.k} k={q.k} v={draft[q.k]} />)}
+            {Q.map((q, i) => <Row key={q.k} k={q.k} v={draft[q.k]} onEdit={() => { editing.current = true; setStep(i); }} />)}
             <Row k="Apotheke" v={home.pharmacy} last />
           </View>
+          <T style={{ color: C.mutedD, fontSize: 14 }}>Antippen, um eine Antwort zu ändern.</T>
           <Cta sun label={busy ? 'Wird gesendet …' : 'Senden'} hint="an deine Ärztin" onPress={send} disabled={busy} />
         </>
       )}
@@ -194,8 +204,10 @@ function Flow({ home, onCancel, onSent, toast }: { home: Home; onCancel: () => v
   );
 }
 
-function Row({ k, v, last }: { k: string; v: string; last?: boolean }) {
-  return <View style={[m.row, last && { borderBottomWidth: 0 }]}><T style={{ color: C.muted, fontSize: 15 }}>{k}</T><T style={{ fontFamily: F.textSemi, fontSize: 15, flexShrink: 1, textAlign: 'right' }}>{v}</T></View>;
+function Row({ k, v, last, onEdit }: { k: string; v: string; last?: boolean; onEdit?: () => void }) {
+  const inner = <><T style={{ color: C.muted, fontSize: 15 }}>{k}</T><T style={{ fontFamily: F.textSemi, fontSize: 15, flexShrink: 1, textAlign: 'right' }}>{v}{onEdit ? '  ›' : ''}</T></>;
+  if (onEdit) return <Pressable accessibilityRole="button" accessibilityLabel={`${k}: ${v}. Ändern`} onPress={onEdit} style={[m.row, { minHeight: 44, alignItems: 'center' }, last && { borderBottomWidth: 0 }]}>{inner}</Pressable>;
+  return <View style={[m.row, last && { borderBottomWidth: 0 }]}>{inner}</View>;
 }
 
 function Done({ title, text, onHome }: { title: React.ReactNode; text: string; onHome: () => void }) {

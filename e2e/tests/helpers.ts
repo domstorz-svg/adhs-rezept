@@ -75,7 +75,7 @@ export async function activateApp(page: Page, p: FreshPatient, pin = '482913') {
   await typePin(page, pin);
   await page.waitForTimeout(200);
   await typePin(page, pin);
-  await expect(page.getByText(/Tage ohne Lücke/)).toBeVisible();
+  await expect(page.getByText(/Dein Vorrat reicht bis|Praxis ist dran|Liegt bereit/)).toBeVisible();
 }
 
 export async function typePin(page: Page, pin: string) {

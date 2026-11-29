@@ -11,9 +11,11 @@ export const statusPill = (s: string) => ({
 }[s] ?? <span className="pill p-neutral">{s}</span>);
 
 export function Versand({ ctx }: { ctx: Ctx }) {
-  const { data, error, reload } = useLoad<Row[]>(() => api('/shipping'), [], 15_000);
+  const { data, error, reload } = useLoad<Row[]>((bg) => api('/shipping', { background: bg }), [], 15_000);
   const [formNo, setFormNo] = useState<Record<string, string>>({});
   const isMpa = ctx.me.role === 'MPA';
+  // Fehler verhindern statt melden: «Versendet» erst mit gültiger Formular-Nummer.
+  const formOk = (id: string) => /^[A-Za-z0-9 \-]{4,30}$/.test((formNo[id] ?? '').trim());
 
   const ship = async (r: Row) => {
     try {
@@ -47,8 +49,8 @@ export function Versand({ ctx }: { ctx: Ctx }) {
                   <div className="inline">
                     <button className="sbtn ghost" onClick={() => window.open(`/#print/${r.id}`, '_blank', 'noopener')}>Drucken</button>
                     {isMpa && <>
-                      <input aria-label="Formular-Nummer" placeholder="Formular-Nr." value={formNo[r.id] ?? ''} onChange={(e) => setFormNo({ ...formNo, [r.id]: e.target.value })} />
-                      <button className="sbtn" onClick={() => ship(r)}>Versendet</button>
+                      <input aria-label="Formular-Nummer" placeholder="z. B. ZH 0481 2201" value={formNo[r.id] ?? ''} onChange={(e) => setFormNo({ ...formNo, [r.id]: e.target.value })} />
+                      <button className="sbtn" onClick={() => ship(r)} disabled={!formOk(r.id)} title={formOk(r.id) ? undefined : 'Zuerst die Nummer des BtM-Formulars eintragen'}>Versendet</button>
                     </>}
                   </div>
                 )}
