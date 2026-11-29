@@ -118,6 +118,26 @@ cockpit/  Vite + React, Seiten in cockpit/src/pages
 app/      Expo (SDK 58), src/Onboarding.tsx (Aktivierung/PIN), src/Main.tsx (Heute, Bestellen, Termine, Nachrichten, Ich)
 ```
 
+## Zusammenfassung Nachtarbeit (29./30.11.2026)
+
+| Etappe | Stand | Bemerkung |
+|---|---|---|
+| 1. Playwright-Tests + GitHub Actions | 90 % | 9 E2E-Tests im Repo, grün gegen die Docker-Demo, laufen ohne Reset beliebig oft. Die CI-Datei ist fertig, aber noch **nicht aktiv**: Das Token hat keine `workflow`-Berechtigung (siehe «CI noch nicht aktiv» oben, ein Befehl). |
+| 2. Drei Restrisiken beheben, mit Tests | 100 % | Login-Sperre ohne Konto-Ausspähung, Geräte-Geheimnis als HttpOnly-Cookie, Sichtbarkeit nach Standort. Dazu die zwei Folgerisiken: `TRUST_PROXY` nur für die Proxy-IP, mehrere Standorte pro Konto. |
+| 3. Weitere Sicherheits- und Rollentests | 100 % | 76 API-Tests (vorher 46): alle 26 Cockpit-Routen × 4 Rollen, Admin ohne Konto-Übernahme, Sitzungs-Lebensdauer, App-Sitzungen, Demo-Schalter, Proxy. 5 echte Lücken gefunden und behoben. |
+| 4. ADHS-Feinschliff gemäss Prototyp | 75 % | Umgesetzt: Vorwarnung vor Abmeldung, Antworten ändern, Zeitanker, keine Beschämung bei Neustart, Fehler verhindern. Der Prototyp war von hier aus nicht erreichbar; ein Abgleich Bild für Bild steht noch aus. |
+| 5. docs/DEMO.md mit Screenshots | 100 % | 25 Screenshots, per Skript reproduzierbar. |
+
+**Gesamt: rund 93 % des Nachtauftrags.** Offen sind nur die CI-Aktivierung (braucht deine Anmeldung) und der Abgleich mit dem Prototyp.
+
+Gemessen am Ziel «Pilot mit echten Testpersonen» ist das Projekt bei geschätzt **60 %**: Die Demo ist vollständig und getestet. Es fehlen Hosting mit HTTPS, Push-Mitteilungen, Tests der nativen App auf echten Geräten, Key-Rotation, Passkeys, externer Pentest und die DSFA (siehe nächste Schritte).
+
+Hinweise für morgen:
+
+- Lokal fehlt der Playwright-Browser; die Tests liefen mit installiertem Chrome (`npm run test:chrome`). Für Chromium: `npx playwright install chromium`.
+- Die Docker-Demo-Datenbank wurde für das neue Demo-Konto (N. Weber) zurückgesetzt. Nur Demo-Daten; eine Sicherung des alten Stands lag im temporären Ordner der Sitzung.
+- Commits dieser Nacht: `c943602` (CI unter `ci/`), `dd0e918` (Etappe 3), `f8bbb4d` (Etappe 4), `ae81d02` (Etappe 5) und dieser Abschluss. Die Etappen 1 und 2 waren schon lokal committet und sind mit `c943602` gepusht.
+
 ## Stand & nächste Schritte
 
 Stand 29.11.2026:
