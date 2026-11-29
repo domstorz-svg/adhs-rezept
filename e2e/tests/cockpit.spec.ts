@@ -82,6 +82,10 @@ test.describe('Praxis-Cockpit', () => {
     await staffLogin(page, /Meier/);
     const tabs = page.getByRole('navigation', { name: 'Cockpit-Bereiche' }).getByRole('button');
     await expect(tabs).toHaveText(['Auswertung', 'BtM-Übersicht', 'Warnbericht', 'Protokoll']);
+    const ns = page.getByRole('region', { name: 'Nordstern' });
+    await expect(ns).toContainText(/\d+(\.\d)? %/);
+    await expect(ns).toContainText(/Ziel (erreicht|verfehlt) · über 95 %/);
+    await expect(page.getByRole('table', { name: 'Notfälle pro Monat' })).toBeVisible();
     await tabs.filter({ hasText: 'Warnbericht' }).click();
     await expect(page.getByRole('heading', { name: 'Warnbericht' })).toBeVisible();
     await expect(page.locator('table')).toContainText('Letzte Kontrolle vor über 12 Monaten');

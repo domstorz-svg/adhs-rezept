@@ -15,6 +15,7 @@ import { supply } from '../supply.js';
 import { LANE_ORDER, triage } from '../triage.js';
 import { RULES, RULESET_VERSION, evaluate, type Warning } from '../rules/index.js';
 import { renderBatch } from '../printBatch.js';
+import { kpis } from '../kpi.js';
 
 const actorOf = (req: FastifyRequest): Actor => ({ type: 'STAFF', id: req.staff!.id, label: `${req.staff!.display_name} (${roleLabel[req.staff!.role]})` });
 export const roleLabel: Record<Role, string> = { ARZT: 'Ärztin/Arzt', MPA: 'MPA', LEITUNG: 'Praxisleitung', ADMIN: 'Admin' };
@@ -559,7 +560,7 @@ export async function staffRoutes(app: FastifyInstance) {
       const openPatients = new Set((await q(`select patient_id from rx_order where status = any($1::order_status[])`, [OPEN_STATES])).map((r) => r.patient_id));
       const gaps = meds.filter((m) => supplyDays(m) === 0).length;
       const atRisk = meds.filter((m) => supplyDays(m) <= 5 && !openPatients.has(m.patient_id)).length;
-      return { byStatus, avgHoursToDecision: t.hours, decided: t.n, lastWeek: w.n, sites, gaps, atRisk, mails: 0 };
+      return { byStatus, avgHoursToDecision: t.hours, decided: t.n, lastWeek: w.n, sites, gaps, atRisk, mails: 0, kpis: await kpis() };
     });
 
     // ---- Verwaltung ----

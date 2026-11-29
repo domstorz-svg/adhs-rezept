@@ -146,7 +146,7 @@ Hinter jedem Schritt steht die Zustandsmaschine des Bestellkerns (`api/src/order
 
 Als **R. Meier** (`leitung@demo.example`) anmelden:
 
-- **Auswertung**: nur Kennzahlen, keine Namen.
+- **Auswertung**: nur Kennzahlen, keine Namen. Oben der **Nordstern**: Anteil Patiententage mit Medikament (PDC, Ziel über 95 %). Daneben Durchlaufzeit, Anteil Autopilot, Zeit pro Routine-Freigabe (Ziel unter 15 s), Vorrat bei Bestellung (Ziel 7–12 Tage) und Notfälle pro Monat. Ob ein Ziel erreicht ist, steht als Text, nicht nur als Farbe.
 
   <img src="screenshots/cockpit-09-auswertung.png" width="640" alt="Auswertung">
 

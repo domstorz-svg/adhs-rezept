@@ -90,6 +90,17 @@ tr.sel td { background: var(--gold-soft); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 800px) { .street { grid-template-columns: minmax(0, 1fr); } }
 
+.north { gap: 8px; }
+.north-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 28px; }
+.north-row > div { display: flex; flex-direction: column; }
+.north-num { font-family: var(--display); font-size: 48px; line-height: 1; font-variant-numeric: tabular-nums; }
+.north-sub { font-family: var(--display); font-size: 28px; line-height: 1; font-variant-numeric: tabular-nums; }
+.kpi > span { display: block; }
+.kpi .pill { margin-top: 6px; display: inline-block; }
+.bars { display: flex; align-items: flex-end; gap: 18px; min-height: 100px; padding-top: 8px; }
+.bar { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.bar-col { width: 24px; background: var(--forest-3); border-radius: 6px 6px 0 0; display: block; }
+
 /* Fokus-Karte */
 .focus { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: #fff; animation: rise .35s ease both; }
 @keyframes rise { from { opacity: .4; transform: translateY(8px); } to { opacity: 1; transform: none; } }
