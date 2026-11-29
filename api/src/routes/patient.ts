@@ -17,6 +17,16 @@ async function actorOf(req: FastifyRequest): Promise<Actor> {
   return { type: 'PATIENT', id: req.patient!.patient_id, label: `Patient ${req.patient!.ref}` };
 }
 
+/**
+ * Transaktion, in der Fehlversuche gezählt werden: Der Zähler muss committet werden, bevor der Fehler fliegt.
+ * Ein `throw` innerhalb von tx() würde ihn zurückrollen und die Sperre aushebeln.
+ */
+async function txCounting<T>(fn: (c: any) => Promise<T | HttpError>): Promise<T> {
+  const r = await tx(fn);
+  if (r instanceof HttpError) throw r;
+  return r;
+}
+
 async function newSession(c: any, deviceId: string) {
   const token = newToken();
   await c.query(`insert into patient_session (device_id, token_hash, expires_at) values ($1, $2, now() + interval '12 hours')`, [deviceId, sha256(token)]);
@@ -29,17 +39,17 @@ export async function patientRoutes(app: FastifyInstance) {
   app.post('/api/patient/activate', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req) => {
     const b = parse(z.object({ code: z.string().min(8).max(20), birthYear: z.number().int(), deviceName: z.string().trim().min(1).max(60), pin: pinSchema }), req.body);
     if (weakPins.has(b.pin)) throw new HttpError(400, 'Diese PIN ist zu einfach. Bitte eine andere wählen.', 'WEAK_PIN');
-    return tx(async (c) => {
+    return txCounting(async (c) => {
       const p = await one('select * from patient where activation_code_hash = $1 for update', [sha256(normCode(b.code))], c);
       if (!p || !p.activation_expires_at || new Date(p.activation_expires_at) < new Date()) {
         await audit(c, { type: 'SYSTEM', label: 'App-Aktivierung' }, 'patient.activation_failed', null, null, {}, req.ip);
-        throw new HttpError(401, 'Code ungültig oder abgelaufen', 'BAD_CODE');
+        return new HttpError(401, 'Code ungültig oder abgelaufen', 'BAD_CODE');
       }
       if (p.birth_year !== b.birthYear) {
         const r = await one(`update patient set activation_attempts = activation_attempts + 1,
              activation_expires_at = case when activation_attempts + 1 >= 5 then null else activation_expires_at end where id = $1 returning activation_expires_at`, [p.id], c);
         await audit(c, { type: 'SYSTEM', label: 'App-Aktivierung' }, 'patient.activation_failed', 'patient', p.ref, { reason: 'birth_year' }, req.ip);
-        throw new HttpError(401, r.activation_expires_at ? 'Angaben stimmen nicht' : 'Zu viele Versuche. Bitte neuen Code in der Praxis verlangen.', 'BAD_CODE');
+        return new HttpError(401, r.activation_expires_at ? 'Angaben stimmen nicht' : 'Zu viele Versuche. Bitte neuen Code in der Praxis verlangen.', 'BAD_CODE');
       }
       const secret = newToken();
       const d = await one(
@@ -56,14 +66,14 @@ export async function patientRoutes(app: FastifyInstance) {
   // Entsperren: Geräte-Geheimnis (sicher auf dem Gerät gespeichert) + PIN. 5 Fehlversuche sperren das Gerät.
   app.post('/api/patient/unlock', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
     const b = parse(z.object({ deviceId: z.string().uuid(), deviceSecret: z.string().min(20).max(100), pin: pinSchema }), req.body);
-    return tx(async (c) => {
+    return txCounting(async (c) => {
       const d = await one('select d.*, p.ref from patient_device d join patient p on p.id = d.patient_id where d.id = $1 for update of d', [b.deviceId], c);
-      if (!d || d.revoked_at || d.secret_hash !== sha256(b.deviceSecret)) throw new HttpError(401, 'Dieses Gerät ist nicht mehr angemeldet', 'DEVICE_REVOKED');
+      if (!d || d.revoked_at || d.secret_hash !== sha256(b.deviceSecret)) return new HttpError(401, 'Dieses Gerät ist nicht mehr angemeldet', 'DEVICE_REVOKED');
       if (!(await argonVerify(d.pin_hash, b.pin))) {
         const r = await one('update patient_device set failed_pins = failed_pins + 1, revoked_at = case when failed_pins + 1 >= $2 then now() end where id = $1 returning failed_pins, revoked_at', [d.id, config.maxPinFailures], c);
         await audit(c, { type: 'PATIENT', id: d.patient_id, label: `Patient ${d.ref}` }, r.revoked_at ? 'patient.device_locked' : 'patient.pin_failed', 'patient_device', d.id, {}, req.ip);
-        if (r.revoked_at) throw new HttpError(401, 'Zu viele falsche Versuche. Das Gerät wurde abgemeldet. Bitte in der Praxis einen neuen Code verlangen.', 'DEVICE_REVOKED');
-        throw new HttpError(401, `PIN falsch. Noch ${config.maxPinFailures - r.failed_pins} Versuche.`, 'BAD_PIN');
+        if (r.revoked_at) return new HttpError(401, 'Zu viele falsche Versuche. Das Gerät wurde abgemeldet. Bitte in der Praxis einen neuen Code verlangen.', 'DEVICE_REVOKED');
+        return new HttpError(401, `PIN falsch. Noch ${config.maxPinFailures - r.failed_pins} Versuche.`, 'BAD_PIN');
       }
       const token = await newSession(c, d.id);
       return { token };

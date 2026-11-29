@@ -22,8 +22,8 @@ export async function buildApp() {
       directives: {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
-        fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        fontSrc: ["'self'"],
         imgSrc: ["'self'", 'data:'],
         connectSrc: ["'self'"],
         frameAncestors: ["'none'"],
@@ -32,11 +32,24 @@ export async function buildApp() {
         upgradeInsecureRequests: config.secureCookies ? [] : null,
       },
     },
-    hsts: { maxAge: 31536000, includeSubDomains: true },
+    hsts: config.secureCookies ? { maxAge: 31536000, includeSubDomains: true } : false,
     referrerPolicy: { policy: 'no-referrer' },
   });
   await app.register(cookie);
   await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+
+  // CSRF: jede ändernde Anfrage ans Cockpit (auch Login/2FA/Logout) braucht den eigenen Header.
+  app.addHook('onRequest', async (req) => {
+    if (req.url.startsWith('/api/staff/') && req.method !== 'GET' && req.method !== 'HEAD' && req.headers['x-requested-with'] !== 'cockpit') {
+      throw new HttpError(403, 'CSRF-Prüfung fehlgeschlagen', 'CSRF');
+    }
+  });
+  // IDs in der URL sind UUIDs; alles andere ist 404 statt Datenbankfehler.
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  app.addHook('preValidation', async (req) => {
+    const params = (req.params ?? {}) as Record<string, string>;
+    for (const k of ['id', 'patientId']) if (k in params && !UUID.test(params[k])) throw new HttpError(404, 'Nicht gefunden', 'NOT_FOUND');
+  });
 
   app.addHook('onSend', async (req, reply) => {
     if (req.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');

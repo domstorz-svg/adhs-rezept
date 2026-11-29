@@ -10,6 +10,7 @@ export function Verwaltung({ ctx }: { ctx: Ctx }) {
   const pts = useLoad<P[]>(() => api('/patients'), []);
   const meta = useLoad<Meta>(() => api('/meta'), []);
   const users = useLoad<U[]>(() => (ctx.me.role === 'ADMIN' ? api('/users') : Promise.resolve([])), []);
+  const showMed = ctx.me.role !== 'ADMIN'; // Admin sieht keine Gesundheitsdaten
   const [code, setCode] = useState<{ name: string; code: string } | null>(null);
   const [form, setForm] = useState(false);
 
@@ -34,11 +35,11 @@ export function Verwaltung({ ctx }: { ctx: Ctx }) {
       {form && meta.data && <NewPatient meta={meta.data} onClose={() => setForm(false)} onCreated={(name, c) => { setForm(false); setCode({ name, code: c }); pts.reload(); }} ctx={ctx} />}
       {pts.data && (
         <div className="tablebox"><table>
-          <thead><tr><th>Patient</th><th>Medikament</th><th>Ärztin · Standort</th><th>Apotheke</th><th>App</th><th></th></tr></thead>
+          <thead><tr><th>Patient</th>{showMed && <th>Medikament</th>}<th>Ärztin · Standort</th><th>Apotheke</th><th>App</th><th></th></tr></thead>
           <tbody>{pts.data.map((p) => (
             <tr key={p.id}>
               <td><b>{p.name}</b><br /><span className="rmeta">{p.ref} · Jg. {p.birthYear}</span></td>
-              <td>{p.medication}</td><td>{p.doctor}<br /><span className="rmeta">{p.site}</span></td><td>{p.pharmacy}</td>
+              {showMed && <td>{p.medication}</td>}<td>{p.doctor}<br /><span className="rmeta">{p.site}</span></td><td>{p.pharmacy}</td>
               <td>{p.devices > 0 ? <span className="pill p-ok">{p.devices} Gerät{p.devices > 1 ? 'e' : ''}</span> : p.codePending ? <span className="pill p-warn">Code offen</span> : <span className="pill p-neutral">nicht aktiviert</span>}{p.activatedAt && <><br /><span className="rmeta">seit {fmtDate(p.activatedAt)}</span></>}</td>
               <td><div className="inline"><button className="sbtn ghost" onClick={() => issue(p)}>Neuer Code</button>{p.devices > 0 && <button className="sbtn quiet" onClick={() => revoke(p)}>Geräte abmelden</button>}</div></td>
             </tr>))}

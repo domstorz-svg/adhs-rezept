@@ -15,15 +15,15 @@ const H = { 'x-requested-with': 'cockpit' };
 const cookieOf = (r: any) => String(r.headers['set-cookie']).split(';')[0];
 
 async function staffLogin(email: string) {
-  let r = await app.inject({ method: 'POST', url: '/api/staff/auth/login', payload: { email, password: DEMO_PASSWORD } });
+  let r = await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email, password: DEMO_PASSWORD } });
   assert.equal(r.statusCode, 200, r.body);
   assert.equal(r.json().next, 'MFA_SETUP');
   let cookie = cookieOf(r);
-  r = await app.inject({ method: 'POST', url: '/api/staff/auth/mfa/setup', headers: { cookie } });
+  r = await app.inject({ method: 'POST', url: '/api/staff/auth/mfa/setup', headers: { cookie , ...H } });
   const { secret } = r.json();
-  r = await app.inject({ method: 'POST', url: '/api/staff/auth/mfa/verify', headers: { cookie }, payload: { code: '000000' } });
+  r = await app.inject({ method: 'POST', url: '/api/staff/auth/mfa/verify', headers: { cookie , ...H }, payload: { code: '000000' } });
   assert.equal(r.statusCode, 401);
-  r = await app.inject({ method: 'POST', url: '/api/staff/auth/mfa/verify', headers: { cookie }, payload: { code: totpNow(secret) } });
+  r = await app.inject({ method: 'POST', url: '/api/staff/auth/mfa/verify', headers: { cookie , ...H }, payload: { code: totpNow(secret) } });
   assert.equal(r.statusCode, 200, r.body);
   const full = cookieOf(r);
   // alte Sitzung (vor 2FA) darf nicht weiterleben
@@ -113,7 +113,7 @@ test('ganzer Ablauf', async () => {
 });
 
 test('Sperre nach 5 falschen Passwörtern', async () => {
-  for (let i = 0; i < 5; i++) await app.inject({ method: 'POST', url: '/api/staff/auth/login', payload: { email: 'admin@demo.example', password: 'falsch' }, remoteAddress: `10.0.0.${i}` });
-  const r = await app.inject({ method: 'POST', url: '/api/staff/auth/login', payload: { email: 'admin@demo.example', password: DEMO_PASSWORD }, remoteAddress: '10.0.1.1' });
+  for (let i = 0; i < 5; i++) await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email: 'admin@demo.example', password: 'falsch' }, remoteAddress: `10.0.0.${i}` });
+  const r = await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email: 'admin@demo.example', password: DEMO_PASSWORD }, remoteAddress: '10.0.1.1' });
   assert.equal(r.statusCode, 423);
 });

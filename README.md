@@ -38,7 +38,14 @@ npm run seed -w api           # setzt DB zurück und lädt Demo-Daten
 npm run build -w cockpit
 (cd app && EXPO_OFFLINE=1 npx expo export --platform web --output-dir dist)
 npm run dev -w api            # http://localhost:8080  (Cockpit) und /app/ (App-Webvorschau)
-npm test -w api               # End-to-End-Test über die API
+npm test -w api               # End-to-End- und Sicherheits-Tests über die API
+```
+
+Tests ohne lokales Postgres (Wegwerf-Datenbank im Container):
+
+```bash
+docker run -d --name adhs-testdb -e POSTGRES_USER=adhs -e POSTGRES_PASSWORD=adhs_dev -e POSTGRES_DB=adhs -p 127.0.0.1:55432:5432 postgres:16-alpine
+DATABASE_URL=postgres://adhs:adhs_dev@127.0.0.1:55432/adhs LOG_LEVEL=silent npm test -w api
 ```
 
 Native App: `cd app && EXPO_PUBLIC_API_URL=http://<IP>:8080 npx expo start` und mit Expo Go öffnen.
@@ -58,13 +65,22 @@ Patienten-App: Code `DEMO-LUCA` + Jahrgang `1991` (Luca M.) oder `DEMO-ELENA` + 
 
 ## Sicherheit (umgesetzt)
 
-- **Praxis**: Passwort (Argon2id) + TOTP-2FA Pflicht, neue Sitzungs-ID nach 2FA, Sperre nach 5 Fehlversuchen (15 Min.), Sitzung endet nach 15 Min. Inaktivität, Cookie `HttpOnly` + `SameSite=Strict`, CSRF-Header.
+- **Praxis**: Passwort (Argon2id) + TOTP-2FA Pflicht (jeder Code nur einmal gültig), neue Sitzungs-ID nach 2FA, Sperre nach 5 Fehlversuchen (15 Min.), Sitzung endet nach 15 Min. Inaktivität, Cookie `HttpOnly` + `SameSite=Strict`, CSRF-Header auf allen ändernden Anfragen (auch Login/Logout).
 - **Patienten**: einmaliger Aktivierungscode (14 Tage) + Jahrgang, Gerätebindung (Geheimnis im Keychain/Keystore), 6-stellige PIN (Argon2id, schwache PINs verboten, 5 Fehlversuche sperren das Gerät), Face ID optional, App sperrt nach 1 Min. im Hintergrund, «Alle Geräte abmelden».
 - **Rollen**: nur die verschreibende Ärztin gibt frei; MPA versendet; Praxisleitung sieht nur Kennzahlen (BtM-Liste pseudonymisiert); Admin sieht keine Gesundheitsdaten.
 - **Verschlüsselung**: Patientennamen, Check-ins, Nachrichten, Ablehnungsgründe AES-256-GCM auf Feldebene (`DATA_KEY`, in Produktion aus HSM/KMS).
 - **Protokoll**: jede Aktion und Lesezugriffe, Hash-Kette mit Prüfung im Cockpit, DB-Trigger blockieren UPDATE/DELETE/TRUNCATE.
 - **Fachliche Prüfungen**: eine offene Bestellung pro Patient, Warnung bei früher Bestellung (>14 Tage Vorrat) oder <20 Tagen seit letzter, 3 Monate nur mit bestätigter Begründung, Kontrolle fällig nach 180 Tagen.
-- HTTP: Helmet (CSP, HSTS, no-referrer), Rate-Limits, `Cache-Control: no-store`, Schriften selbst gehostet (keine Google-Requests).
+- HTTP: Helmet (CSP nur `'self'`, HSTS bei HTTPS, no-referrer), Rate-Limits, `Cache-Control: no-store`, Schriften selbst gehostet (keine Google-Requests), ungültige IDs → 404.
+- **Demo-Modus** (Demo-Konten, 2FA-Code ohne App) ist mit `NODE_ENV=production` aus, ausser `DEMO_MODE=true` ist ausdrücklich gesetzt.
+- **Tests**: `api/test/security.test.ts` prüft Rollenmatrix, Datenminimierung, Sitzungsablauf, 2FA-Replay und -Sperre, CSRF, Patienten-Isolation, PIN-/Code-Sperren, Verschlüsselung, Protokoll und Header.
+
+Bekannte Restrisiken (bewusst offen, vor Pilot klären):
+
+- Kontosperre verrät, ob eine E-Mail existiert (423 nur für echte Konten) und erlaubt gezieltes Sperren eines Kontos.
+- Web-Vorschau der App speichert das Geräte-Geheimnis in `localStorage` (nur Demo; auf dem Telefon Keychain/Keystore).
+- Rate-Limits pro IP: hinter einem Proxy zwingend `TRUST_PROXY=true`, sonst teilen sich alle eine IP.
+- MPA und Ärztinnen sehen Nachrichten und Versand standortübergreifend.
 
 ## Aufbau
 
@@ -81,6 +97,8 @@ Stand 29.11.2026:
 - [x] API komplett für den Kernablauf: Aktivieren → Bestellen mit Check-in → Freigeben/Kontrolle/Ablehnen → Drucken/Versenden (Formular-Nr.) → Apotheke «bereit» (simuliert) → Abholen. Dazu Termine, Nachrichten, Erinnerungen, Verwaltung, Auswertung, BtM-Übersicht, Protokoll. `npm test -w api` grün.
 - [x] Cockpit: alle Bereiche gebaut und gegen die API geprüft (Login mit 2FA, Fokus-Modus mit Tasten F/K/→).
 - [x] Docker: `docker compose up --build` startet Postgres + API mit Cockpit und App-Web (Multi-Stage, read-only Container, ohne Root).
+- [x] ADHS-Feinschliff: 5 Sek. «Rückgängig» nach Freigabe/Kontrolle (Taste Z), Esc schliesst Dialoge, Toasts bleiben je nach Textlänge stehen, «Frage X von 4», Doppeltipp-Schutz, «Bewegung reduzieren» respektiert, Touch-Ziele ≥ 44 px.
+- [x] Sicherheit: 35 API-Tests grün. Behoben: PIN- und Aktivierungs-Sperre griffen nie (Zähler wurden zurückgerollt), 2FA-Replay, Demo-Modus standardmässig an, Admin sah Medikamente, 500er bei ungültigen IDs, Login ohne CSRF-Header.
 - [x] Patienten-App: Aktivierung, PIN/Face ID, Heute-Karte mit Tablettenreihe, «Du bist dran / Praxis ist dran», 4-Fragen-Bestellung, Status-Leiste, Termine, Nachrichten, Vorrat korrigieren, Geräte abmelden. Webvorschau unter `/app/` getestet.
 
 Nächste Schritte:

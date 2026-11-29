@@ -5,7 +5,7 @@ import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { one, pool, q, tx } from '../db.js';
-import { decJson, decrypt, encJson, encrypt, newToken, newTotpSecret, sha256, totpNow, totpUri, verifyTotp } from '../crypto.js';
+import { decJson, decrypt, encJson, encrypt, matchTotp, newToken, newTotpSecret, sha256, totpAt, totpUri } from '../crypto.js';
 import { audit, verifyChain, type Actor } from '../audit.js';
 import { HttpError, parse } from '../http.js';
 import { allow, COOKIE, loadSession, requireStaff, setSessionCookie, type Role } from '../staffAuth.js';
@@ -87,10 +87,13 @@ export async function staffRoutes(app: FastifyInstance) {
     const u = await one('select * from staff_user where id = $1', [s.user_id]);
     const secret = u.totp_enabled ? decrypt(u.totp_secret_enc) : s.pending_totp_secret_enc ? decrypt(s.pending_totp_secret_enc) : null;
     if (!secret) throw new HttpError(400, 'Zuerst Zwei-Faktor einrichten');
-    if (!verifyTotp(secret, code)) {
+    const counter = matchTotp(secret, code);
+    // Ein Code gilt nur einmal: das Fenster muss neuer sein als das zuletzt akzeptierte (atomar, auch bei parallelen Anfragen).
+    const fresh = counter !== null && !!(await one('update staff_user set totp_last_counter = $2 where id = $1 and (totp_last_counter is null or totp_last_counter < $2) returning id', [u.id, counter]));
+    if (!fresh) {
       const r = await one('update staff_session set mfa_attempts = mfa_attempts + 1, revoked_at = case when mfa_attempts + 1 >= 5 then now() end where id = $1 returning revoked_at', [s.id]);
-      await tx((c) => audit(c, { type: 'STAFF', id: u.id, label: u.display_name }, 'auth.mfa_failed', 'staff_user', u.id, {}, req.ip));
-      throw new HttpError(401, r.revoked_at ? 'Zu viele Versuche. Bitte neu anmelden.' : 'Code stimmt nicht', 'BAD_CODE');
+      await tx((c) => audit(c, { type: 'STAFF', id: u.id, label: u.display_name }, counter === null ? 'auth.mfa_failed' : 'auth.mfa_replay', 'staff_user', u.id, {}, req.ip));
+      throw new HttpError(401, r.revoked_at ? 'Zu viele Versuche. Bitte neu anmelden.' : counter === null ? 'Code stimmt nicht' : 'Dieser Code wurde schon verwendet. Bitte den nächsten abwarten.', 'BAD_CODE');
     }
     // Neue Sitzungs-ID nach erfolgreicher 2FA (Schutz vor Session Fixation).
     const token = newToken();
@@ -114,7 +117,11 @@ export async function staffRoutes(app: FastifyInstance) {
     const u = await one('select * from staff_user where id = $1', [s.user_id]);
     const secret = u.totp_enabled ? decrypt(u.totp_secret_enc) : s.pending_totp_secret_enc ? decrypt(s.pending_totp_secret_enc) : null;
     if (!secret) throw new HttpError(400, 'Zuerst Zwei-Faktor einrichten');
-    return { code: totpNow(secret) };
+    // Nächster noch nicht verwendeter Code innerhalb des gültigen Fensters.
+    const now = Math.floor(Date.now() / 30000);
+    const next = Math.max(now, (u.totp_last_counter ?? -Infinity) + 1);
+    if (next > now + 1) throw new HttpError(409, 'Bitte 30 Sekunden warten und nochmals versuchen.', 'WAIT');
+    return { code: totpAt(secret, next) };
   });
 
   app.get('/api/staff/auth/me', async (req) => {
@@ -366,13 +373,14 @@ export async function staffRoutes(app: FastifyInstance) {
       doctors: await q(`select id, display_name from staff_user where role = 'ARZT' and active order by display_name`),
     }));
 
-    r.get('/api/staff/patients', { preHandler: allow('ADMIN', 'MPA') }, async () => {
+    r.get('/api/staff/patients', { preHandler: allow('ADMIN', 'MPA') }, async (req) => {
+      const showMed = req.staff!.role === 'MPA'; // Admin sieht keine Gesundheitsdaten
       const rows = await q(
         `select p.id, p.ref, p.name_enc, p.birth_year, p.activated_at, p.activation_expires_at, s.name site, ph.name pharmacy, d.display_name doctor, m.name medication,
                 (select count(*)::int from patient_device x where x.patient_id = p.id and x.revoked_at is null) devices
            from patient p join site s on s.id = p.site_id join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = p.doctor_id
            left join medication m on m.patient_id = p.id order by p.ref`);
-      return rows.map((p) => ({ id: p.id, ref: p.ref, name: name(p.name_enc), birthYear: p.birth_year, site: p.site, pharmacy: p.pharmacy, doctor: p.doctor, medication: p.medication, devices: p.devices, activatedAt: p.activated_at, codePending: !!p.activation_expires_at && new Date(p.activation_expires_at) > new Date() }));
+      return rows.map((p) => ({ id: p.id, ref: p.ref, name: name(p.name_enc), birthYear: p.birth_year, site: p.site, pharmacy: p.pharmacy, doctor: p.doctor, medication: showMed ? p.medication : null, devices: p.devices, activatedAt: p.activated_at, codePending: !!p.activation_expires_at && new Date(p.activation_expires_at) > new Date() }));
     });
 
     r.post('/api/staff/patients', { preHandler: allow('ADMIN', 'MPA') }, async (req) => {
@@ -426,7 +434,7 @@ export async function staffRoutes(app: FastifyInstance) {
     r.post('/api/staff/users/:id/reset-mfa', { preHandler: allow('ADMIN') }, async (req) => {
       const { id } = req.params as { id: string };
       return tx(async (c) => {
-        await c.query('update staff_user set totp_enabled = false, totp_secret_enc = null where id = $1', [id]);
+        await c.query('update staff_user set totp_enabled = false, totp_secret_enc = null, totp_last_counter = null where id = $1', [id]);
         await c.query('update staff_session set revoked_at = now() where user_id = $1 and revoked_at is null', [id]);
         await audit(c, actorOf(req), 'user.mfa_reset', 'staff_user', id, {}, req.ip);
         return { ok: true };

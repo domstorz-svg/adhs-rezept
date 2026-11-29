@@ -14,7 +14,8 @@ export const config = {
   databaseUrl: required('DATABASE_URL', 'postgres://adhs:adhs_dev@localhost:5432/adhs'),
   // 32 Byte, base64. In Produktion aus einem HSM/KMS, hier aus der Umgebung.
   dataKey: Buffer.from(required('DATA_KEY', randomBytesDemoKey()), 'base64'),
-  demoMode: process.env.DEMO_MODE !== 'false',
+  // Fail-safe: in Produktion nur mit ausdrücklichem DEMO_MODE=true (Demo-Endpunkte zeigen 2FA-Codes!).
+  demoMode: resolveDemoMode(process.env),
   secureCookies: process.env.SECURE_COOKIES === 'true',
   staffIdleMinutes: 15,
   staffMaxHours: 12,
@@ -23,6 +24,12 @@ export const config = {
   lockMinutes: 15,
   maxPinFailures: 5,
 };
+
+export function resolveDemoMode(env: Record<string, string | undefined>): boolean {
+  if (env.DEMO_MODE === 'true') return true;
+  if (env.DEMO_MODE === 'false') return false;
+  return env.NODE_ENV !== 'production';
+}
 
 if (config.dataKey.length !== 32) throw new Error('DATA_KEY muss 32 Byte (base64) lang sein');
 

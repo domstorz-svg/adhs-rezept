@@ -60,11 +60,14 @@ export function totpAt(secret: string, counter: number) {
   return code;
 }
 export function totpNow(secret: string, t = Date.now()) { return totpAt(secret, Math.floor(t / 30000)); }
-export function verifyTotp(secret: string, code: string, t = Date.now()) {
-  if (!/^\d{6}$/.test(code)) return false;
+/** Gibt das passende 30-Sek.-Fenster zurück (±1 für Uhrabweichung) oder null. */
+export function matchTotp(secret: string, code: string, t = Date.now()): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
   const c = Math.floor(t / 30000);
-  return [-1, 0, 1].some((w) => safeEqual(totpAt(secret, c + w), code));
+  for (const w of [-1, 0, 1]) if (safeEqual(totpAt(secret, c + w), code)) return c + w;
+  return null;
 }
+export const verifyTotp = (secret: string, code: string, t = Date.now()) => matchTotp(secret, code, t) !== null;
 export function totpUri(secret: string, account: string) {
   const issuer = 'Rezept-Cockpit Demo';
   return `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(account)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
