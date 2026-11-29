@@ -94,7 +94,7 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await expect(doc.locator('.fname')).toHaveText(name);
   await shot(doc, 'cockpit-03-fokus');
   await doc.keyboard.press('ControlOrMeta+k');
-  await doc.getByRole('textbox', { name: 'Suchen', exact: true }).fill('Lea');
+  await doc.getByRole('combobox', { name: 'Suchen', exact: true }).fill('Lea');
   await shot(doc, 'cockpit-03b-suchen');
   await doc.keyboard.press('Escape');
   await doc.keyboard.press('f');

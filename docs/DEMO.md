@@ -173,6 +173,12 @@ Als **IT-Admin** (`admin@demo.example`) anmelden: Praxis-Konten verwalten (2FA z
 - **Falsches Passwort**: 5 Fehlversuche sperren diese E-Mail von dieser IP für 15 Minuten. Andere Rechner (z. B. die Praxis) bleiben frei. Unbekannte E-Mails verhalten sich genau gleich.
 - **Standorte**: Als `brunner@demo.example` (Standort A) fehlen Jonas, Elena und Sara. Als `weber@demo.example` (B und C) fehlen Luca, Nina und Marc.
 
+## Barrierefreiheit
+
+- App: alle bedienbaren Elemente mindestens 48 × 48 px, Screenreader-Namen (z. B. «5 Tage Vorrat», «Zurück», Termin mit Datum und «buchen»), Auswahl meldet «gedrückt», Schrift folgt der Systemgrösse (iOS/Android), «Bewegung reduzieren» schaltet Animationen ab.
+- Cockpit: Tab-Taste zuerst auf «Zum Inhalt springen», alles per Tastatur, Schrift folgt der Browser-Einstellung (200 % ohne seitliches Scrollen), Ziele mindestens 24 px.
+- Geprüft automatisch mit axe-core nach WCAG 2.2 AA (`e2e/tests/*.a11y.spec.ts`). Eine Prüfung mit echten Screenreadern (VoiceOver, TalkBack) und mit Betroffenen (G14) bleibt nötig.
+
 ## Screenshots neu erzeugen
 
 ```bash

@@ -63,7 +63,7 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
         <View style={m.tabbar} accessibilityRole="tablist">
           {([['home', 'Heute', '◷'], ['termine', 'Termine', '▦'], ['nachrichten', 'Nachrichten', '✉'], ['profil', 'Ich', '◉']] as const).map(([k, label, icon]) => (
             <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} onPress={() => go(k)} style={m.tabBtn}>
-              <Text style={[m.tabIcon, tab === k && { color: C.sun }]}>{icon}</Text>
+              <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[m.tabIcon, tab === k && { color: C.sun }]}>{icon}</Text>
               <Text style={[m.tabText, tab === k && { color: C.sun, fontFamily: F.textSemi }]}>
                 {label}{k === 'nachrichten' && home?.unreadMessages ? ` (${home.unreadMessages})` : ''}
               </Text>
@@ -191,11 +191,11 @@ function HomeTab({ home, reload, go, onStart, onPicked, onSent, toast }: { home:
       {home.supplyCheck.due && (!o || ['ABGEGEBEN', 'ABGELEHNT', 'ZURUECKGEZOGEN', 'VERFALLEN'].includes(o.status)) && <SupplyCheck home={home} reload={reload} toast={toast} />}
       <Pressable style={m.mini} onPress={() => go('termine')} accessibilityRole="button">
         <View><T style={{ color: '#fff' }}>Nächste Kontrolle</T><T style={m.miniSub}>{home.nextAppointment ? `Gebucht: ${fmtSlot(home.nextAppointment.at)}` : home.controlDueBy ? `${home.controlDue ? 'fällig seit' : 'fällig bis'} ${fmtDate(home.controlDueBy)}` : 'Termin buchen'}</T></View>
-        <Text style={m.arrow}>›</Text>
+        <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={m.arrow}>›</Text>
       </Pressable>
       <Pressable style={m.mini} onPress={() => go('nachrichten')} accessibilityRole="button">
         <View><T style={{ color: '#fff' }}>Nachrichten</T><T style={m.miniSub}>{home.unreadMessages ? `${home.unreadMessages} neu von der Praxis` : 'Nichts Neues'}</T></View>
-        <Text style={m.arrow}>›</Text>
+        <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={m.arrow}>›</Text>
       </Pressable>
       <Text style={m.demo}>Demo · erfundene Beispieldaten</Text>
     </View>
@@ -288,7 +288,7 @@ function Emergency({ reload, toast }: { reload: () => void; toast: (t: string) =
         <T style={{ color: '#fff', fontFamily: F.textSemi, fontSize: 17 }}>Ich habe fast nichts mehr</T>
         <T style={{ color: C.mutedD, fontSize: 14.5 }}>Ich brauche es schnell. Die Praxis ruft dich heute zurück.</T>
       </View>
-      <Text style={m.arrow}>›</Text>
+      <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={m.arrow}>›</Text>
     </Pressable>
   );
 }
@@ -337,7 +337,7 @@ function Flow({ home, initial, startStep, onCancel, onSent, toast }: { home: Hom
   return (
     <View style={{ gap: 16 }}>
       <View style={m.fhead}>
-        <Pressable accessibilityRole="button" onPress={() => { if (editing.current) { editing.current = false; setStep(Q.length); } else if (step === 0) { void clearDraft(); onCancel(); } else setStep(step - 1); }}><Text style={m.back}>‹ {step ? 'Zurück' : 'Abbrechen'}</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={step ? 'Zurück' : 'Abbrechen'} style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => { if (editing.current) { editing.current = false; setStep(Q.length); } else if (step === 0) { void clearDraft(); onCancel(); } else setStep(step - 1); }}><Text style={m.back}>‹ {step ? 'Zurück' : 'Abbrechen'}</Text></Pressable>
         <View style={{ alignItems: 'flex-end', gap: 6 }}>
           <Dots total={Q.length + 1} at={step} />
           <Text style={m.stepTxt}>{step < Q.length ? `Frage ${step + 1} von ${Q.length}` : 'Fast fertig'}</Text>
@@ -368,7 +368,7 @@ function Flow({ home, initial, startStep, onCancel, onSent, toast }: { home: Hom
 
 function Row({ k, v, last, onEdit }: { k: string; v: string; last?: boolean; onEdit?: () => void }) {
   const inner = <><T style={{ color: C.muted, fontSize: 15 }}>{k}</T><T style={{ fontFamily: F.textSemi, fontSize: 15, flexShrink: 1, textAlign: 'right' }}>{v}{onEdit ? '  ›' : ''}</T></>;
-  if (onEdit) return <Pressable accessibilityRole="button" accessibilityLabel={`${k}: ${v}. Ändern`} onPress={onEdit} style={[m.row, { minHeight: 44, alignItems: 'center' }, last && { borderBottomWidth: 0 }]}>{inner}</Pressable>;
+  if (onEdit) return <Pressable accessibilityRole="button" accessibilityLabel={`${k}: ${v}. Ändern`} onPress={onEdit} style={[m.row, { minHeight: 48, alignItems: 'center' }, last && { borderBottomWidth: 0 }]}>{inner}</Pressable>;
   return <View style={[m.row, last && { borderBottomWidth: 0 }]}>{inner}</View>;
 }
 
@@ -400,7 +400,7 @@ function Slots({ reload, toast, compact }: { reload: () => void; toast: (t: stri
   return (
     <View style={{ gap: 8 }}>
       {slots.slice(0, compact ? 3 : 6).map((s) => (
-        <Pressable key={s.id} onPress={() => !s.mine && book(s)} style={m.slot} accessibilityRole="button">
+        <Pressable key={s.id} onPress={() => !s.mine && book(s)} style={m.slot} accessibilityRole="button" accessibilityLabel={`${fmtSlot(s.at)}, Video ${s.minutes} Minuten, ${s.mine ? 'gebucht' : 'buchen'}`}>
           <T style={{ fontFamily: F.textMed }}>{fmtSlot(s.at)}</T>
           <T style={{ color: C.forest3, fontFamily: F.textSemi, fontSize: 15 }}>{s.mine ? 'Gebucht' : `Video, ${s.minutes} Min.`}</T>
         </Pressable>
@@ -520,7 +520,7 @@ function Profil({ home, reload, onLogout, toast }: { home: Home; reload: () => v
         <Cta label="Alle Geräte abmelden" onPress={logoutAll} />
         <T style={m.hint}>Wenn dein Telefon weg ist: Hier oder in der Praxis abmelden. Für ein neues Telefon gibt dir die Praxis einen neuen Code.</T>
       </Card>
-      <Pressable onPress={onLogout} accessibilityRole="button"><T style={{ color: C.mutedD, textAlign: 'center', textDecorationLine: 'underline' }}>App sperren</T></Pressable>
+      <Pressable onPress={onLogout} accessibilityRole="button" style={m.linkBtn}><T style={{ color: C.mutedD, textAlign: 'center', textDecorationLine: 'underline' }}>App sperren</T></Pressable>
     </View>
   );
 }
@@ -549,7 +549,7 @@ const m = StyleSheet.create({
   q: { fontFamily: F.display, fontSize: 30, lineHeight: 34, color: '#fff' },
   sum: { backgroundColor: C.paper, borderRadius: 20, padding: 16 },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: C.line },
-  slot: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 14, backgroundColor: '#fff' },
+  slot: { minHeight: 48, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 14, backgroundColor: '#fff' },
   title: { fontFamily: F.display, fontSize: 28, color: '#fff' },
   lbl: { fontFamily: F.textSemi, fontSize: 14, color: C.muted, letterSpacing: 0.3 },
   compose: { gap: 10 },

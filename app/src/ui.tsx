@@ -40,7 +40,7 @@ export function Tile({ label, sub, selected, onPress }: { label: string; sub?: s
         <Text style={[s.tileLabel, selected && { color: C.sunInk }]}>{label}</Text>
         {sub ? <Text style={[s.tileSub, selected && { color: C.sunInk }]}>{sub}</Text> : null}
       </View>
-      <Text style={[s.tileLabel, selected && { color: C.sunInk }]}>›</Text>
+      <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[s.tileLabel, selected && { color: C.sunInk }]}>›</Text>
     </Pressable>
   );
 }
@@ -72,7 +72,7 @@ export function Chip({ label, selected, onPress }: { label: string; selected?: b
 export function Pills({ days, low }: { days: number; low: boolean }) {
   const n = Math.min(days, 30);
   return (
-    <View style={s.pills} accessibilityLabel={`${days} Tage Vorrat`}>
+    <View style={s.pills} accessibilityRole="image" accessibilityLabel={`${days} Tage Vorrat`}>
       {Array.from({ length: 30 }, (_, i) => (
         <View key={i} style={[s.pill, i < n && { backgroundColor: low ? C.sun : C.forest3, borderColor: low ? '#d9a72c' : C.forest3 }]} />
       ))}
@@ -94,7 +94,7 @@ export function Track({ status, timeline }: { status: string; timeline?: Timelin
     return null;
   };
   return (
-    <View style={s.track} accessibilityLabel={`Status: ${NAMES[i]}${timeline?.readyBy ? `, bereit etwa ${fmtWhen(timeline.readyBy)}` : ''}`}>
+    <View style={s.track} accessibilityRole="image" accessibilityLabel={`Status: ${NAMES[i]}${timeline?.readyBy ? `, bereit etwa ${fmtWhen(timeline.readyBy)}` : ''}`}>
       <View style={s.trackLine} />
       <View style={[s.trackFill, { width: `${(i / 3) * 75}%` }]} />
       {NAMES.map((n, k) => {
@@ -113,7 +113,7 @@ export function Track({ status, timeline }: { status: string; timeline?: Timelin
 }
 
 export function Dots({ total, at }: { total: number; at: number }) {
-  return <View style={{ flexDirection: 'row', gap: 6 }} accessibilityLabel={`Schritt ${at + 1} von ${total}`}>{Array.from({ length: total }, (_, i) => <View key={i} style={{ width: 22, height: 6, borderRadius: 3, backgroundColor: i <= at ? C.sun : C.lineD }} />)}</View>;
+  return <View style={{ flexDirection: 'row', gap: 6 }} accessibilityRole="image" accessibilityLabel={`Schritt ${at + 1} von ${total}`}>{Array.from({ length: total }, (_, i) => <View key={i} style={{ width: 22, height: 6, borderRadius: 3, backgroundColor: i <= at ? C.sun : C.lineD }} />)}</View>;
 }
 
 /** Häkchen mit kurzer Animation als sofortiges Feedback. */
@@ -132,7 +132,7 @@ export function PinPad({ length = 6, value, onChange, disabled }: { length?: num
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
   return (
     <View style={{ gap: 22, alignItems: 'center' }}>
-      <View style={{ flexDirection: 'row', gap: 14 }} accessibilityLabel={`${value.length} von ${length} Ziffern`}>
+      <View style={{ flexDirection: 'row', gap: 14 }} accessibilityRole="image" accessibilityLabel={`${value.length} von ${length} Ziffern`}>
         {Array.from({ length }, (_, i) => <View key={i} style={[s.pinDot, i < value.length && { backgroundColor: C.sun, borderColor: C.sun }]} />)}
       </View>
       <View style={s.pad}>
@@ -160,7 +160,7 @@ export const s = StyleSheet.create({
   card: { backgroundColor: C.paper, borderRadius: 26, padding: 20, gap: 14 },
   whose: { alignSelf: 'flex-start', borderRadius: 999, paddingVertical: 5, paddingHorizontal: 10 },
   whoseText: { fontFamily: F.textSemi, fontSize: 14, letterSpacing: 0.3 },
-  chip: { borderWidth: 1, borderColor: C.line, backgroundColor: '#fff', borderRadius: 999, paddingVertical: 10, paddingHorizontal: 14, minHeight: 44, justifyContent: 'center' },
+  chip: { borderWidth: 1, borderColor: C.line, backgroundColor: '#fff', borderRadius: 999, paddingVertical: 10, paddingHorizontal: 14, minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center' },
   chipText: { fontFamily: F.text, fontSize: 15, color: C.ink },
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   pill: { width: '5.4%', height: 14, borderRadius: 7, backgroundColor: C.paper2, borderWidth: 1, borderColor: C.line },

@@ -89,6 +89,7 @@ export function App() {
 
   return (
     <>
+      <a className="skip" href="#inhalt">Zum Inhalt springen</a>
       <DemoBar />
       <div className="shell">
         <section className="cockpit" aria-label="Praxis-Cockpit">
@@ -107,7 +108,7 @@ export function App() {
               </button>
             ))}
           </nav>
-          <div className="main">
+          <main className="main" id="inhalt" tabIndex={-1}>
             {page === 'freigabe' && <Freigaben ctx={ctx} />}
             {page === 'versand' && <Versand ctx={ctx} />}
             {page === 'recall' && <Kontrollen ctx={ctx} />}
@@ -118,7 +119,7 @@ export function App() {
             {page === 'verwaltung' && <Verwaltung ctx={ctx} />}
             {page === 'warnungen' && <Warnbericht ctx={ctx} />}
             {page === 'luecke' && <Luecke ctx={ctx} />}
-          </div>
+          </main>
         </section>
         <p className="note" style={{ color: 'rgba(255,255,255,.85)', textAlign: 'center' }}>
           Sitzung endet nach {me.idleMinutes} Minuten ohne Aktivität. Jede Aktion steht im Protokoll.

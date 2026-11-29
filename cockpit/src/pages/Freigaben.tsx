@@ -356,15 +356,16 @@ function Palette({ orders, ctx, onClose, onPick, onMode }: { orders: Order[]; ct
   return (
     <div className="modal-bg" role="dialog" aria-modal="true" aria-label="Suchen und springen" onClick={onClose}>
       <div className="modal palette" onClick={(e) => e.stopPropagation()}>
-        <input aria-label="Suchen" placeholder="Name, Bestellnummer oder Bereich" value={qy} autoFocus onChange={(e) => setQ(e.target.value)}
+        <input aria-label="Suchen" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={items[i] ? `pal-${i}` : undefined}
+          placeholder="Name, Bestellnummer oder Bereich" value={qy} autoFocus onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setI((x) => Math.min(items.length - 1, x + 1)); }
             if (e.key === 'ArrowUp') { e.preventDefault(); setI((x) => Math.max(0, x - 1)); }
             if (e.key === 'Enter' && items[i]) items[i].run();
           }} />
-        <ul role="listbox" aria-label="Treffer">
+        <ul role="listbox" id="palette-list" aria-label="Treffer">
           {items.map((it, k) => (
-            <li key={it.label + it.meta} role="option" aria-selected={k === i}><button onClick={it.run}><b>{it.label}</b><span className="rmeta">{it.meta}</span></button></li>
+            <li key={it.label + it.meta} id={`pal-${k}`} role="option" aria-selected={k === i} onClick={it.run} onMouseEnter={() => setI(k)}><b>{it.label}</b><span className="rmeta">{it.meta}</span></li>
           ))}
           {!items.length && <li className="rmeta">Nichts gefunden.</li>}
         </ul>
