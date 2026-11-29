@@ -1,0 +1,77 @@
+# ADHS-Rezept: Testversion (Demo)
+
+Nachbestellung von ADHS-Medikamenten ohne Mail: **Patienten-App** (Expo, iOS/Android), **Praxis-Cockpit** (Web, für Ärztin, MPA, Praxisleitung, Admin) und **API** (Node/Fastify + Postgres).
+
+> Nur erfundene Beispieldaten. Keine echten Patientendaten eingeben. Kein offizielles Produkt einer Praxis.
+> Das Betäubungsmittelrezept bleibt Papier mit Originalunterschrift. Die App ersetzt nur Bestellung, Freigabe, Status und Versand-Tracking.
+
+Spezifikation: Konzept-Dokument und klickbarer Prototyp (Links im Projekt).
+
+## Schnellstart (lokal)
+
+Voraussetzungen: Node 22, Postgres 16.
+
+```bash
+# Datenbank
+createuser adhs -P            # Passwort: adhs_dev
+createdb adhs -O adhs
+
+npm install                   # API + Cockpit (npm-Workspaces)
+(cd app && npm install)       # Patienten-App separat
+
+npm run seed -w api           # setzt DB zurück und lädt Demo-Daten
+npm run build -w cockpit
+(cd app && EXPO_OFFLINE=1 npx expo export --platform web --output-dir dist)
+npm run dev -w api            # http://localhost:8080  (Cockpit) und /app/ (App-Webvorschau)
+npm test -w api               # End-to-End-Test über die API
+```
+
+Native App: `cd app && EXPO_PUBLIC_API_URL=http://<IP>:8080 npx expo start` und mit Expo Go öffnen.
+
+### Demo-Zugänge
+
+| Wer | Login |
+|---|---|
+| Dr. med. A. Keller (Ärztin) | `keller@demo.example` |
+| Dr. med. M. Huber (Arzt) | `huber@demo.example` |
+| S. Brunner (MPA) | `brunner@demo.example` |
+| R. Meier (Praxisleitung) | `leitung@demo.example` |
+| IT-Admin | `admin@demo.example` |
+
+Passwort für alle: `Demo-Praxis-2026`. Beim ersten Login wird 2FA (TOTP) eingerichtet; im Demo-Modus gibt es den Knopf «Code ohne App anzeigen».
+Patienten-App: Code `DEMO-LUCA` + Jahrgang `1991` (Luca M.) oder `DEMO-ELENA` + `2001`.
+
+## Sicherheit (umgesetzt)
+
+- **Praxis**: Passwort (Argon2id) + TOTP-2FA Pflicht, neue Sitzungs-ID nach 2FA, Sperre nach 5 Fehlversuchen (15 Min.), Sitzung endet nach 15 Min. Inaktivität, Cookie `HttpOnly` + `SameSite=Strict`, CSRF-Header.
+- **Patienten**: einmaliger Aktivierungscode (14 Tage) + Jahrgang, Gerätebindung (Geheimnis im Keychain/Keystore), 6-stellige PIN (Argon2id, schwache PINs verboten, 5 Fehlversuche sperren das Gerät), Face ID optional, App sperrt nach 1 Min. im Hintergrund, «Alle Geräte abmelden».
+- **Rollen**: nur die verschreibende Ärztin gibt frei; MPA versendet; Praxisleitung sieht nur Kennzahlen (BtM-Liste pseudonymisiert); Admin sieht keine Gesundheitsdaten.
+- **Verschlüsselung**: Patientennamen, Check-ins, Nachrichten, Ablehnungsgründe AES-256-GCM auf Feldebene (`DATA_KEY`, in Produktion aus HSM/KMS).
+- **Protokoll**: jede Aktion und Lesezugriffe, Hash-Kette mit Prüfung im Cockpit, DB-Trigger blockieren UPDATE/DELETE/TRUNCATE.
+- **Fachliche Prüfungen**: eine offene Bestellung pro Patient, Warnung bei früher Bestellung (>14 Tage Vorrat) oder <20 Tagen seit letzter, 3 Monate nur mit bestätigter Begründung, Kontrolle fällig nach 180 Tagen.
+- HTTP: Helmet (CSP, HSTS, no-referrer), Rate-Limits, `Cache-Control: no-store`, Schriften selbst gehostet (keine Google-Requests).
+
+## Aufbau
+
+```
+api/      Fastify + pg, SQL-Migrationen (api/migrations), Seed, Tests (api/test)
+cockpit/  Vite + React, Seiten in cockpit/src/pages
+app/      Expo (SDK 58), src/Onboarding.tsx (Aktivierung/PIN), src/Main.tsx (Heute, Bestellen, Termine, Nachrichten, Ich)
+```
+
+## Stand & nächste Schritte
+
+Stand 29.11.2026:
+
+- [x] API komplett für den Kernablauf: Aktivieren → Bestellen mit Check-in → Freigeben/Kontrolle/Ablehnen → Drucken/Versenden (Formular-Nr.) → Apotheke «bereit» (simuliert) → Abholen. Dazu Termine, Nachrichten, Erinnerungen, Verwaltung, Auswertung, BtM-Übersicht, Protokoll. `npm test -w api` grün.
+- [x] Cockpit: alle Bereiche gebaut und gegen die API geprüft (Login mit 2FA, Fokus-Modus mit Tasten F/K/→).
+- [x] Patienten-App: Aktivierung, PIN/Face ID, Heute-Karte mit Tablettenreihe, «Du bist dran / Praxis ist dran», 4-Fragen-Bestellung, Status-Leiste, Termine, Nachrichten, Vorrat korrigieren, Geräte abmelden. Webvorschau unter `/app/` getestet.
+
+Nächste Schritte:
+
+1. **Docker**: `Dockerfile` (API baut Cockpit + App-Web mit) und `docker-compose.yml` mit Postgres, damit die Demo mit einem Befehl läuft.
+2. **Hosting für Testpersonen**: Schweizer Anbieter (z. B. Infomaniak, Exoscale), HTTPS, `SECURE_COOKIES=true`, `TRUST_PROXY=true`, eigener `DATA_KEY`.
+3. **Push-Mitteilungen** ohne Inhalt (Expo Notifications) statt Abfragen alle 8 s; Erinnerungen (`reminder`) per Job verschicken.
+4. **E2E-Tests** für Cockpit und App (Playwright), CI auf GitHub Actions.
+5. Sicherheit vor Pilot: Key-Rotation, Trennung Identitäts-/Gesundheitsdatenbank, Passkeys, externer Pentest, DSFA.
+6. Zeitzone: Erinnerungen rechnen fest mit UTC+1 (`api/src/routes/patient.ts`), auf Europe/Zurich umstellen.

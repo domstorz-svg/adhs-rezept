@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "Rezept-Begleiter Demo",
+    "slug": "rezept-begleiter-demo",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#0c5638",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "ch.demo.rezeptbegleiter",
+      "infoPlist": { "NSFaceIDUsageDescription": "Mit Face ID entsperrst du die App ohne PIN." }
+    },
+    "android": {
+      "package": "ch.demo.rezeptbegleiter",
+      "allowBackup": false,
+      "adaptiveIcon": {
+        "backgroundColor": "#0c5638",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": { "favicon": "./assets/favicon.png", "output": "single" },
+    "experiments": { "baseUrl": "/app" },
+    "plugins": ["expo-secure-store", "expo-local-authentication", "expo-font"]
+  }
+}
