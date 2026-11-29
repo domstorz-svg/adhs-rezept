@@ -101,6 +101,14 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await expect(doc.locator('.undo')).toBeVisible();
   await shot(doc, 'cockpit-04-rueckgaengig');
   await expect(doc.getByRole('status').filter({ hasText: `${name}: freigegeben` })).toBeVisible({ timeout: 10_000 });
+  // Stopp-Warnung (Jonas): F öffnet den Begründungs-Dialog
+  await doc.getByRole('navigation', { name: 'Warteschlange' }).getByRole('button', { name: /Jonas B\./ }).click();
+  await expect(doc.locator('.warn-box.stopp')).toBeVisible();
+  await shot(doc, 'cockpit-04b-stopp');
+  await doc.keyboard.press('f');
+  await expect(doc.getByRole('dialog', { name: 'Trotz Stopp freigeben' })).toBeVisible();
+  await shot(doc, 'cockpit-04c-stopp-begruendung');
+  await doc.keyboard.press('Escape');
   await doc.getByRole('button', { name: /Kontrollen/ }).click();
   await expect(doc.getByRole('heading', { name: 'Kontrollen' })).toBeVisible();
   await shot(doc, 'cockpit-05-kontrollen');
@@ -190,6 +198,9 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await lead.getByRole('button', { name: 'BtM-Übersicht' }).click();
   await expect(lead.getByText('Für die Praxisleitung pseudonymisiert.')).toBeVisible();
   await shot(lead, 'cockpit-10-btm');
+  await lead.getByRole('button', { name: 'Warnbericht' }).click();
+  await expect(lead.getByRole('heading', { name: 'Warnbericht' })).toBeVisible();
+  await shot(lead, 'cockpit-10b-warnbericht');
   await lead.getByRole('button', { name: 'Protokoll' }).click();
   await expect(lead.getByText(/Hash-Kette geprüft/)).toBeVisible();
   await shot(lead, 'cockpit-11-protokoll');

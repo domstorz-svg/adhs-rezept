@@ -70,6 +70,7 @@ const MATRIX: Record<string, R[]> = {
   'GET /api/staff/audit': ['ARZT', 'LEITUNG', 'ADMIN'],
   'GET /api/staff/audit/verify': ['ARZT', 'LEITUNG', 'ADMIN'],
   'GET /api/staff/stats': ['LEITUNG', 'ADMIN'],
+  'GET /api/staff/reports/warnings': ['ARZT', 'LEITUNG'],
   'GET /api/staff/meta': ['MPA', 'ADMIN'],
   'GET /api/staff/patients': ['MPA', 'ADMIN'],
   'POST /api/staff/patients': ['MPA'],

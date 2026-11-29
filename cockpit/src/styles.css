@@ -75,6 +75,10 @@ kbd { font-family: var(--mono); font-size: 13px; border: 1px solid var(--line); 
 .palette li button { width: 100%; display: flex; justify-content: space-between; gap: 12px; text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 10px 12px; min-height: 44px; }
 .palette li[aria-selected="true"] button { border-color: var(--forest); background: var(--paper-2); }
 
+.warn-box { display: flex; flex-direction: column; gap: 2px; border-radius: 12px; padding: 10px 12px; font-size: 15px; border: 1px solid; }
+.warn-box.stopp { background: var(--coral-soft); border-color: var(--crit); color: #6e1f17; }
+.warn-box.achtung { background: var(--gold-soft); border-color: #e2c27a; color: #5a3d00; }
+
 /* Fokus-Karte */
 .focus { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: #fff; animation: rise .35s ease both; }
 @keyframes rise { from { opacity: .4; transform: translateY(8px); } to { opacity: 1; transform: none; } }

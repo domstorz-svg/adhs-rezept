@@ -82,8 +82,14 @@ Im Cockpit als **Dr. med. A. Keller** (`keller@demo.example`) anmelden.
 
    <img src="screenshots/cockpit-04-rueckgaengig.png" width="640" alt="Rückgängig-Leiste">
 
-5. 3-Monats-Bestellungen fragen nach, ob die Begründung in der Krankengeschichte steht. **Ablehnen** schickt der Patientin eine Nachricht.
-6. **Kontrollen** zeigt, wer länger als 6 Monate nicht da war. Ein Klick schickt Terminvorschläge in die App.
+5. **Warnstufen**: nur drei. **Stopp** (z. B. Kontrolle über 12 Monate, in der Demo bei Jonas B.) lässt sich nicht mit F wegdrücken: F öffnet einen Dialog, Freigeben geht nur mit Begründung. Näher liegt «Kontrolle verlangen» (K). **Achtung** (frühe Bestellung, 3 Monate, Kontrolle fällig) blockiert nicht. **Info** steht nur klein im Verlauf. Jede Warnung sagt, was zu tun ist.
+
+   <img src="screenshots/cockpit-04b-stopp.png" width="640" alt="Stopp-Warnung">
+
+   <img src="screenshots/cockpit-04c-stopp-begruendung.png" width="640" alt="Begründung beim Übergehen">
+
+6. 3-Monats-Bestellungen fragen nach, ob die Begründung in der Krankengeschichte steht. **Ablehnen** schickt der Patientin eine Nachricht.
+7. **Kontrollen** zeigt, wer länger als 6 Monate nicht da war. Ein Klick schickt Terminvorschläge in die App.
 
    <img src="screenshots/cockpit-05-kontrollen.png" width="640" alt="Kontrollen">
 
@@ -133,6 +139,10 @@ Als **R. Meier** (`leitung@demo.example`) anmelden:
 - **BtM-Übersicht**: welches Formular an welche Apotheke ging, für die Leitung pseudonymisiert (P-1001 statt Namen).
 
   <img src="screenshots/cockpit-10-btm.png" width="640" alt="BtM-Übersicht">
+
+- **Warnbericht** (auch für Ärztinnen): pro Monat, welche Warnung wie oft angezeigt und trotzdem übergangen wurde. Häufig übergangene Regeln sind markiert und werden überprüft. Die Regeln liegen als Tabelle mit Versionsnummer in `api/src/rules/`, eine Datei pro Regel.
+
+  <img src="screenshots/cockpit-10b-warnbericht.png" width="640" alt="Warnbericht">
 
 - **Protokoll**: jede Aktion, auch Lesezugriffe (Schalter oben). Die Hash-Kette wird beim Öffnen geprüft.
 

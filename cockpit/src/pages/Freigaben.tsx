@@ -7,8 +7,9 @@ import { PAGES, useEscape, useLoad, type Ctx, type PageKey } from '../App';
 // Keine Sammelfreigabe: jede Verschreibung bleibt eine einzelne ärztliche Entscheidung.
 
 type Lane = 'NOTFALL' | 'AUFFAELLIG' | 'ROUTINE';
+type Warning = { id: string; version: number; level: 'STOPP' | 'ACHTUNG' | 'INFO'; title: string; action: string; detail?: string };
 type Order = {
-  id: string; no: string; createdAt: string; months: 1 | 3; medication: string; dose: string; lane: Lane; why: string[]; autopilot: boolean;
+  id: string; no: string; createdAt: string; months: 1 | 3; medication: string; dose: string; lane: Lane; why: string[]; autopilot: boolean; warnings: Warning[]; rulesetVersion: string;
   previousCheckin: Record<string, string> | null;
   patient: { id: string; ref: string; name: string; birthYear: number; site: string; pharmacy: string; doctor: string };
   supplyDays: number; supplyUntil: string; supplyUncertainDays: number; lastControlAt: string | null; controlDue: boolean; daysSinceControl: number | null;
@@ -44,7 +45,7 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
   const [mode, setMode] = useState<Mode>(saved.current.mode ?? 'fokus');
   const [selected, setSelected] = useState<string | null>(saved.current.id ?? null);
   const [done, setDone] = useState(0);
-  const [modal, setModal] = useState<null | 'approve3' | 'reject' | 'message' | 'palette'>(null);
+  const [modal, setModal] = useState<null | 'approve3' | 'reject' | 'message' | 'palette' | 'override'>(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const pendingRef = useRef<Pending | null>(null);
@@ -103,7 +104,8 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
       reload(); ctx.refreshCounts();
     } catch (e) { ctx.toast((e as ApiError).message); } finally { setBusy(false); }
   };
-  const approve = () => (cur?.months === 3 ? setModal('approve3') : act('approve', { months: 1 }));
+  // Stopp: nie mit einem Tastendruck, sondern mit Begründung. Achtung blockiert nicht.
+  const approve = () => (cur?.warnings.some((w) => w.level === 'STOPP') ? setModal('override') : cur?.months === 3 ? setModal('approve3') : act('approve', { months: 1 }));
   const move = (d: 1 | -1) => {
     if (!cur || pool.length < 2) return;
     const i = pool.indexOf(cur); setSelected(pool[(i + d + pool.length) % pool.length].id);
@@ -154,6 +156,7 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
   const modals = (
     <>
       {modal === 'approve3' && cur && <Approve3 name={cur.patient.name} busy={busy} onClose={() => setModal(null)} onApprove={(months, justified) => act('approve', { months, justified }, true)} />}
+      {modal === 'override' && cur && <Override order={cur} busy={busy} onClose={() => setModal(null)} onApprove={(body) => act('approve', body, true)} />}
       {modal === 'reject' && cur && <Reject name={cur.patient.name} busy={busy} onClose={() => setModal(null)} onReject={(reason) => act('reject', { reason })} />}
       {modal === 'message' && cur && <Message order={cur} ctx={ctx} onClose={() => setModal(null)} />}
       {modal === 'palette' && <Palette orders={open} ctx={ctx} onClose={() => setModal(null)} onPick={(id, m) => { setMode(m); setSelected(id); setModal(null); }} onMode={(m) => { setMode(m); setModal(null); }} />}
@@ -216,9 +219,17 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
             <div className="ftop"><span className={`pill p-${lane.cls === 'ok' ? 'ok' : lane.cls}`}>{lane.label}</span><span className="of">{o.no} · {open.indexOf(o) + 1} von {open.length} · eingegangen {fmtDT(o.createdAt).split(', ')[1]}</span></div>
             <div><div className="fname">{o.patient.name}</div><div className="fmed">{o.medication}, {o.dose} · {o.months === 3 ? '3 Monate gewünscht' : '1 Monat'} · {o.patient.pharmacy}</div></div>
             <div className="urg"><span className={`days ${urg(o.supplyDays)}`}>{o.supplyDays}</span><small>Tage Vorrat<br />reicht bis {until(o)}</small></div>
+            {o.warnings.filter((w) => w.level !== 'INFO').map((w) => (
+              <div key={w.id} className={`warn-box ${w.level === 'STOPP' ? 'stopp' : 'achtung'}`} role={w.level === 'STOPP' ? 'alert' : undefined}>
+                <b>{w.level === 'STOPP' ? 'Stopp' : 'Achtung'}: {w.title}{w.detail ? ` (${w.detail})` : ''}</b>
+                <span>{w.action}</span>
+              </div>
+            ))}
             <details className="why" open={o.lane !== 'ROUTINE'}>
               <summary>Warum steht das {o.lane === 'ROUTINE' ? 'hier' : 'oben'}?</summary>
               <ul>{o.why.map((w) => <li key={w}>{w}</li>)}</ul>
+              {o.warnings.some((w) => w.level === 'INFO') && <p className="rmeta" style={{ margin: '4px 0 0' }}>Info: {o.warnings.filter((w) => w.level === 'INFO').map((w) => w.title).join(' · ')}</p>}
+              <p className="rmeta" style={{ margin: '4px 0 0' }}>Regelwerk {o.rulesetVersion}</p>
             </details>
             {o.flags.includes('TERMIN_GEBUCHT') && o.nextAppointment && <div className="alert">Termin: {fmtDT(o.nextAppointment)}.</div>}
             {o.months === 3 && <div className="hint">3-Monats-Menge braucht eine Begründung in der Krankengeschichte.</div>}
@@ -264,6 +275,26 @@ function Approve3({ name, busy, onClose, onApprove }: { name: string; busy: bool
         <button className="btn go center" disabled={!j || busy} onClick={() => onApprove(3, true)}>3 Monate freigeben</button>
         <button className="btn center" disabled={busy} onClick={() => onApprove(1, false)}>Nur 1 Monat freigeben</button>
         <button className="linkbtn" onClick={onClose}>Abbrechen</button>
+      </div>
+    </div>
+  );
+}
+
+/** Stopp-Warnung übergehen: nur mit Begründung (verschlüsselt gespeichert, zählt im Bericht «übergangene Warnungen»). */
+function Override({ order, busy, onClose, onApprove }: { order: Order; busy: boolean; onClose: () => void; onApprove: (b: object) => void }) {
+  const [reason, setReason] = useState('');
+  const [three, setThree] = useState(false);
+  useEscape(onClose);
+  const stops = order.warnings.filter((w) => w.level === 'STOPP');
+  return (
+    <div className="modal-bg" role="dialog" aria-modal="true" aria-label="Trotz Stopp freigeben" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h3>Stopp bei {order.patient.name}</h3>
+        {stops.map((w) => <div key={w.id} className="warn-box stopp"><b>{w.title}{w.detail ? ` (${w.detail})` : ''}</b><span>{w.action}</span></div>)}
+        <label>Begründung fürs Freigeben trotz Stopp<textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} autoFocus /></label>
+        {order.months === 3 && <label className="check"><input type="checkbox" checked={three} onChange={(e) => setThree(e.target.checked)} /> 3 Monate: Begründung ist in der Krankengeschichte dokumentiert</label>}
+        <button className="btn go center" disabled={busy || reason.trim().length < 5} onClick={() => onApprove({ months: three ? 3 : 1, justified: three || undefined, override: { reason: reason.trim() } })}>Trotzdem freigeben ({three ? '3 Monate' : '1 Monat'})</button>
+        <button className="linkbtn" onClick={onClose}>Abbrechen, lieber Kontrolle verlangen (K)</button>
       </div>
     </div>
   );

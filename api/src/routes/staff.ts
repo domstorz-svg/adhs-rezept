@@ -13,6 +13,7 @@ import { CHECKIN_OK, controlDue, daysSince, orderNo, supplyDays } from '../domai
 import { OPEN_STATES, SHIPPING_STATES, transition } from '../orderState.js';
 import { supply } from '../supply.js';
 import { LANE_ORDER, triage } from '../triage.js';
+import { RULES, RULESET_VERSION, evaluate, type Warning } from '../rules/index.js';
 
 const actorOf = (req: FastifyRequest): Actor => ({ type: 'STAFF', id: req.staff!.id, label: `${req.staff!.display_name} (${roleLabel[req.staff!.role]})` });
 export const roleLabel: Record<Role, string> = { ARZT: 'Ärztin/Arzt', MPA: 'MPA', LEITUNG: 'Praxisleitung', ADMIN: 'Admin' };
@@ -209,7 +210,9 @@ export async function staffRoutes(app: FastifyInstance) {
                 m.tablets_on_hand, m.tablets_per_day, m.counted_at, m.pause_weekdays,
                 (select max(o2.shipped_at) from rx_order o2 where o2.patient_id = o.patient_id and o2.shipped_at is not null) last_rx_at,
                 (select min(a.starts_at) from appointment_slot a where a.patient_id = o.patient_id and a.starts_at > now()) next_appointment,
-                prev.checkin_enc prev_checkin, prev.medication_name prev_med, prev.dose_schema prev_dose
+                prev.checkin_enc prev_checkin, prev.medication_name prev_med, prev.dose_schema prev_dose,
+                (select count(*)::int from rx_order o4 where o4.patient_id = o.patient_id and o4.id <> o.id
+                   and o4.status in ('GESENDET','KONTROLLE','FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN')) other_open
            from rx_order o join patient p on p.id = o.patient_id join site s on s.id = p.site_id
            join pharmacy ph on ph.id = p.pharmacy_id join medication m on m.id = o.medication_id join staff_user d on d.id = p.doctor_id
            left join lateral (select o3.checkin_enc, o3.medication_name, o3.dose_schema from rx_order o3 where o3.patient_id = o.patient_id and o3.id <> o.id
@@ -224,9 +227,11 @@ export async function staffRoutes(app: FastifyInstance) {
           supplyDays: s.days, flags: o.flags, months: o.months, controlDue: controlDue(o.last_control_at), checkin,
           previous: o.prev_med ? { checkin: prevCheckin, medication: o.prev_med, dose: o.prev_dose } : null, medication: o.medication_name, dose: o.dose_schema,
         });
+        const checkinFlags = Object.entries(checkin).filter(([, v]) => !CHECKIN_OK.has(String(v))).map(([k]) => k);
+        const warnings = evaluate({ months: o.months, flags: o.flags, supplyDays: s.days, daysSinceControl: daysSince(o.last_control_at), otherOpenOrders: o.other_open, autopilot: o.autopilot, checkinFlags });
         return {
           id: o.id, no: orderNo(o.no), createdAt: o.created_at, months: o.months, medication: o.medication_name, dose: o.dose_schema,
-          lane: t.lane, why: t.why, autopilot: o.autopilot, previousCheckin: prevCheckin,
+          lane: t.lane, why: t.why, warnings, rulesetVersion: RULESET_VERSION, autopilot: o.autopilot, previousCheckin: prevCheckin,
           patient: { id: o.patient_id, ref: o.ref, name: name(o.name_enc), birthYear: o.birth_year, site: o.site, pharmacy: o.pharmacy, doctor: o.doctor },
           ...((s) => ({ supplyDays: s.days, supplyUntil: s.until, supplyUncertainDays: s.uncertaintyDays }))(supply(o)), supplyAtOrder: o.supply_days_at_order,
           lastControlAt: o.last_control_at, controlDue: controlDue(o.last_control_at), daysSinceControl: daysSince(o.last_control_at),
@@ -247,19 +252,35 @@ export async function staffRoutes(app: FastifyInstance) {
     const timing = z.number().int().min(0).max(3_600_000).optional();
     const decisionMeta = async (c: any, u: StaffUser, id: string, ms?: number) => {
       const [o] = await openOrders(u, id, c);
-      return { decision_ms: ms ?? null, decision_lane: o?.lane ?? null };
+      return { meta: { decision_ms: ms ?? null, decision_lane: o?.lane ?? null }, warnings: (o?.warnings ?? []) as Warning[] };
+    };
+    /** Warnungen zur Entscheidung festhalten. Übergangen = trotz Stopp/Achtung freigegeben (die 3-Monats-Regel ist mit der Bestätigung erfüllt). */
+    const recordWarnings = async (c: any, orderId: string, warnings: Warning[], decision: 'approve' | 'control' | 'reject', staffId: string, reason?: string) => {
+      const overridden: string[] = [];
+      for (const w of warnings.filter((x) => x.level !== 'INFO')) {
+        const ov = decision === 'approve' && w.id !== 'drei-monate-ohne-begruendung';
+        if (ov) overridden.push(w.id);
+        await c.query(`insert into warning_event (order_id, rule_id, rule_version, ruleset_version, level, decision, overridden, reason_enc, staff_id) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [orderId, w.id, w.version, RULESET_VERSION, w.level, decision, ov, ov && w.level === 'STOPP' && reason ? encrypt(reason) : null, staffId]);
+      }
+      return overridden;
     };
 
     r.post('/api/staff/orders/:id/approve', { preHandler: allow('ARZT') }, async (req) => {
       const { id } = req.params as { id: string };
-      const b = parse(z.object({ months: z.union([z.literal(1), z.literal(3)]), justified: z.boolean().optional(), durationMs: timing }), req.body);
+      const b = parse(z.object({ months: z.union([z.literal(1), z.literal(3)]), justified: z.boolean().optional(), durationMs: timing,
+        // Stopp-Warnung übergehen nur mit Begründung (verschlüsselt gespeichert, nicht im Protokoll).
+        override: z.object({ reason: z.string().trim().min(5).max(500) }).optional() }), req.body);
       if (b.months === 3 && !b.justified) throw new HttpError(400, 'Für 3 Monate muss die Begründung in der Krankengeschichte bestätigt sein', 'JUSTIFICATION');
       return tx(async (c) => {
         const o = await orderForDecision(c, id, req.staff!);
-        const meta = await decisionMeta(c, req.staff!, id, b.durationMs);
+        const { meta, warnings } = await decisionMeta(c, req.staff!, id, b.durationMs);
+        const stop = warnings.filter((w) => w.level === 'STOPP');
+        if (stop.length && !b.override) throw new HttpError(409, `Stopp: ${stop.map((w) => `${w.title}. ${w.action}`).join(' ')}`, 'WARNING_STOP');
+        const overridden = await recordWarnings(c, id, warnings, 'approve', req.staff!.id, b.override?.reason);
         await transition(c, id, 'FREIGEGEBEN', actorOf(req), {
-          reason: 'Ärztliche Freigabe', action: 'order.approved', ip: req.ip,
-          details: { months: b.months, requested: o.months, justified: !!b.justified, lane: meta.decision_lane, ms: meta.decision_ms },
+          reason: overridden.length ? 'Ärztliche Freigabe trotz Warnung' : 'Ärztliche Freigabe', action: 'order.approved', ip: req.ip,
+          details: { months: b.months, requested: o.months, justified: !!b.justified, lane: meta.decision_lane, ms: meta.decision_ms, rulesetVersion: RULESET_VERSION, overridden },
           set: { approved_months: b.months, decided_by: req.staff!.id, decided_at: new Date(), ...meta },
         });
         return { ok: true };
@@ -271,7 +292,8 @@ export async function staffRoutes(app: FastifyInstance) {
       const b = parse(z.object({ durationMs: timing }), req.body ?? {});
       return tx(async (c) => {
         const o = await orderForDecision(c, id, req.staff!);
-        const meta = await decisionMeta(c, req.staff!, id, b.durationMs);
+        const { meta, warnings } = await decisionMeta(c, req.staff!, id, b.durationMs);
+        await recordWarnings(c, id, warnings, 'control', req.staff!.id);
         await transition(c, id, 'KONTROLLE', actorOf(req), {
           reason: 'Kontrolle vor dem nächsten Rezept', action: 'order.control_requested', ip: req.ip,
           set: { decided_by: req.staff!.id, decided_at: new Date(), ...meta },
@@ -286,6 +308,7 @@ export async function staffRoutes(app: FastifyInstance) {
       const b = parse(z.object({ reason: z.string().trim().min(3).max(1000) }), req.body);
       return tx(async (c) => {
         const o = await orderForDecision(c, id, req.staff!);
+        await recordWarnings(c, id, (await decisionMeta(c, req.staff!, id)).warnings, 'reject', req.staff!.id);
         // Der Freitext ist Gesundheitsdatum: nur verschlüsselt in der Bestellung, nie im Ereignis oder Protokoll.
         await transition(c, id, 'ABGELEHNT', actorOf(req), {
           reason: 'Ärztliche Ablehnung (Begründung als Nachricht)', action: 'order.rejected', ip: req.ip,
@@ -423,6 +446,24 @@ export async function staffRoutes(app: FastifyInstance) {
         await audit(c, actorOf(req), 'message.sent', 'patient', p.ref, {}, req.ip);
         return { ok: true };
       });
+    });
+
+    // ---- Bericht: übergangene Warnungen (monatlich; ohne Patientendaten) ----
+    r.get('/api/staff/reports/warnings', { preHandler: allow('ARZT', 'LEITUNG') }, async (req) => {
+      const { month } = parse(z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() }), req.query);
+      const m = month ?? new Date().toISOString().slice(0, 7);
+      const rows = await q(`select rule_id, count(*)::int shown, count(*) filter (where overridden)::int overridden
+          from warning_event where to_char(at at time zone 'Europe/Zurich', 'YYYY-MM') = $1 group by rule_id`, [m]);
+      const by = new Map(rows.map((r) => [r.rule_id, r]));
+      return {
+        month: m, rulesetVersion: RULESET_VERSION,
+        rules: RULES.filter((r) => r.level !== 'INFO').map((r) => {
+          const x = by.get(r.id) ?? { shown: 0, overridden: 0 };
+          const rate = x.shown ? x.overridden / x.shown : 0;
+          // Häufig übergangene Regeln werden überprüft (Warnflut vermeiden).
+          return { id: r.id, version: r.version, level: r.level, title: r.title, shown: x.shown, overridden: x.overridden, rate, review: x.shown >= 5 && rate >= 0.5 };
+        }),
+      };
     });
 
     // ---- Betäubungsmittel-Übersicht ----

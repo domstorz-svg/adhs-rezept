@@ -56,6 +56,19 @@ test.describe('Praxis-Cockpit', () => {
     await page.keyboard.press('n');
     await expect(page.getByRole('dialog', { name: `Nachricht an ${first}` })).toBeVisible();
     await page.keyboard.press('Escape');
+    // Stopp (Demo: Jonas, Kontrolle über 12 Monate): F öffnet den Dialog mit Begründung statt freizugeben.
+    await page.getByRole('button', { name: 'Fokus' }).click();
+    const jonas = page.getByRole('navigation', { name: 'Warteschlange' }).getByRole('button', { name: /Jonas B\./ });
+    if (await jonas.count()) {
+      await jonas.click();
+      await expect(page.locator('.warn-box.stopp')).toContainText('Letzte Kontrolle vor über 12 Monaten');
+      await page.keyboard.press('f');
+      const dlg = page.getByRole('dialog', { name: 'Trotz Stopp freigeben' });
+      await expect(dlg).toBeVisible();
+      await expect(dlg.getByRole('button', { name: /Trotzdem freigeben/ })).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.undo')).toHaveCount(0);
+    }
     await page.keyboard.press('ControlOrMeta+k');
     const pal = page.getByRole('dialog', { name: 'Suchen und springen' });
     await expect(pal).toBeVisible();
@@ -68,7 +81,11 @@ test.describe('Praxis-Cockpit', () => {
   test('Praxisleitung: nur Kennzahlen, BtM pseudonymisiert, Protokoll intakt', async ({ page }) => {
     await staffLogin(page, /Meier/);
     const tabs = page.getByRole('navigation', { name: 'Cockpit-Bereiche' }).getByRole('button');
-    await expect(tabs).toHaveText(['Auswertung', 'BtM-Übersicht', 'Protokoll']);
+    await expect(tabs).toHaveText(['Auswertung', 'BtM-Übersicht', 'Warnbericht', 'Protokoll']);
+    await tabs.filter({ hasText: 'Warnbericht' }).click();
+    await expect(page.getByRole('heading', { name: 'Warnbericht' })).toBeVisible();
+    await expect(page.locator('table')).toContainText('Letzte Kontrolle vor über 12 Monaten');
+    await expect(page.locator('table')).not.toContainText(/Luca|Nina|Sara|Marc|Jonas|Elena/);
     await tabs.filter({ hasText: 'BtM-Übersicht' }).click();
     await expect(page.getByText('Für die Praxisleitung pseudonymisiert.')).toBeVisible();
     await expect(page.locator('table')).not.toContainText(/Luca|Nina|Sara|Marc|Jonas|Elena/);

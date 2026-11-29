@@ -8,10 +8,11 @@ import { Nachrichten } from './pages/Nachrichten';
 import { Protokoll } from './pages/Protokoll';
 import { Auswertung, Btm } from './pages/Auswertung';
 import { Verwaltung } from './pages/Verwaltung';
+import { Warnbericht } from './pages/Warnbericht';
 
 export type Ctx = { me: Me; toast: (t: string) => void; refreshCounts: () => void; go: (page: PageKey) => void; pages: PageKey[] };
 
-export type PageKey = 'freigabe' | 'versand' | 'recall' | 'nachrichten' | 'btm' | 'protokoll' | 'auswertung' | 'verwaltung';
+export type PageKey = 'freigabe' | 'versand' | 'recall' | 'nachrichten' | 'btm' | 'protokoll' | 'auswertung' | 'verwaltung' | 'warnungen';
 export const PAGES: Record<PageKey, { label: string; count?: 'freigabe' | 'versand' | 'recall' | 'nachrichten' }> = {
   freigabe: { label: 'Freigaben', count: 'freigabe' },
   versand: { label: 'Versand', count: 'versand' },
@@ -21,11 +22,12 @@ export const PAGES: Record<PageKey, { label: string; count?: 'freigabe' | 'versa
   auswertung: { label: 'Auswertung' },
   protokoll: { label: 'Protokoll' },
   verwaltung: { label: 'Verwaltung' },
+  warnungen: { label: 'Warnbericht' },
 };
 const BY_ROLE: Record<Me['role'], PageKey[]> = {
-  ARZT: ['freigabe', 'versand', 'recall', 'nachrichten', 'btm', 'protokoll'],
+  ARZT: ['freigabe', 'versand', 'recall', 'nachrichten', 'btm', 'warnungen', 'protokoll'],
   MPA: ['versand', 'freigabe', 'recall', 'nachrichten', 'verwaltung'],
-  LEITUNG: ['auswertung', 'btm', 'protokoll'],
+  LEITUNG: ['auswertung', 'btm', 'warnungen', 'protokoll'],
   ADMIN: ['verwaltung', 'protokoll'],
 };
 
@@ -112,6 +114,7 @@ export function App() {
             {page === 'auswertung' && <Auswertung ctx={ctx} />}
             {page === 'protokoll' && <Protokoll ctx={ctx} />}
             {page === 'verwaltung' && <Verwaltung ctx={ctx} />}
+            {page === 'warnungen' && <Warnbericht ctx={ctx} />}
           </div>
         </section>
         <p className="note" style={{ color: 'rgba(255,255,255,.85)', textAlign: 'center' }}>

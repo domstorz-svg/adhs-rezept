@@ -130,6 +130,7 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 | 3 | Autopilot | fertig: einmalige Wahl nach der Aktivierung (Standard an, 7–14 Tage, Standard 10), vorbereitete Bestellung mit letztem Check-in, «Passt, senden», «Etwas ändern», Einstellungen unter «Ich», Job alle 10 Min., 72 h Pause nach Zurückziehen/Ablehnung |
 | 4 | Erinnerungs-Leiter | fertig: Stufen −10/−7/−5/−2 an Ankern, Europe/Zurich, Ruhezeit 21–7, max. 1 pro Tag, Ende bei Bestellung, «Später» nur mit Ankern, Push ohne Inhalt (Expo; Demo: nur Protokoll), Status-Pushs, App lädt bei Push statt alle 8 s |
 | 5 | Cockpit Fokus-Strasse | fertig: Ampel Notfall > Auffälligkeit > Routine mit «Warum steht das oben?», Routine-Stapel mit Einzel-F pro Zeile, Tasten F/K/N/→/Z, ⌘K, Position gemerkt, Zeit pro Entscheidung gespeichert (mit Spur) |
+| 6 | Warnstufen als Regeltabelle | fertig: Stopp/Achtung/Info, eine Regel pro Datei mit Version (`api/src/rules/`), Regelwerk-Version im Protokoll, Stopp nur mit verschlüsselter Begründung, Bericht «übergangene Warnungen» pro Monat (Ärztin, Leitung) |
 
 ## Zusammenfassung Nachtarbeit (29./30.11.2026)
 

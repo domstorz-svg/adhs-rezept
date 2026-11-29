@@ -55,7 +55,7 @@ export async function seed() {
     };
     const luca = await patient({ name: 'Luca M.', born: 1991, site: A, pharmacy: see, doctor: keller, med: 'Methylphenidat ret. 36 mg', dose: '1-0-0', supply: 9, control: 74, streak: 214, code: DEMO_CODES.luca });
     const nina = await patient({ name: 'Nina R.', born: 1987, site: A, pharmacy: bahnhof, doctor: keller, med: 'Lisdexamfetamin 50 mg', dose: '1-0-0', supply: 3, control: 41, streak: 120 });
-    const jonas = await patient({ name: 'Jonas B.', born: 1999, site: B, pharmacy: dorf, doctor: keller, med: 'Methylphenidat 10 mg', dose: '1-1-0', supply: 6, control: 196, streak: 60 });
+    const jonas = await patient({ name: 'Jonas B.', born: 1999, site: B, pharmacy: dorf, doctor: keller, med: 'Methylphenidat 10 mg', dose: '1-1-0', supply: 6, control: 400, streak: 60 }); // Kontrolle über 12 Monate: Stopp
     const sara = await patient({ name: 'Sara K.', born: 1979, site: C, pharmacy: seestr, doctor: keller, med: 'Methylphenidat ret. 54 mg', dose: '1-0-0', supply: 12, control: 28, streak: 400 });
     const marc = await patient({ name: 'Marc T.', born: 1994, site: A, pharmacy: see, doctor: keller, med: 'Lisdexamfetamin 30 mg', dose: '1-0-0', supply: 5, control: 88, streak: 95, pauses: [0, 6] }); // Wochenende ohne
     const elena = await patient({ name: 'Elena F.', born: 2001, site: B, pharmacy: rot, doctor: huber, med: 'Methylphenidat ret. 27 mg', dose: '1-0-0', supply: 20, control: 205, streak: 30, code: DEMO_CODES.elena, countedDaysAgo: 8 }); // zeigt «Stimmt es noch?»
