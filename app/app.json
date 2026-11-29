@@ -10,7 +10,9 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "ch.demo.rezeptbegleiter",
-      "infoPlist": { "NSFaceIDUsageDescription": "Mit Face ID entsperrst du die App ohne PIN." }
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Mit Face ID entsperrst du die App ohne PIN."
+      }
     },
     "android": {
       "package": "ch.demo.rezeptbegleiter",
@@ -22,8 +24,18 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       }
     },
-    "web": { "favicon": "./assets/favicon.png", "output": "single" },
-    "experiments": { "baseUrl": "/app" },
-    "plugins": ["expo-secure-store", "expo-local-authentication", "expo-font"]
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "output": "single",
+      "lang": "de-CH"
+    },
+    "experiments": {
+      "baseUrl": "/app"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-local-authentication",
+      "expo-font"
+    ]
   }
 }

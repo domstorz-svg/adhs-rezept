@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { api, ApiError, fmtDate, fmtShort, fmtSlot, fmtTime, type Home } from './api';
 import { C, F } from './theme';
@@ -78,7 +78,7 @@ function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; r
         <Big>Dein Vorrat reicht bis <Text style={{ color: C.forest3 }}>{fmtShort(home.supplyUntil)}</Text></Big>
         <Pills days={home.supplyDays} low={low} />
         <View style={m.cap}><T style={m.capText}>{home.supplyDays} Tage · {home.medication.tabletsLeft} Tabletten</T><T style={m.capText}>{home.medication.name.split(' ')[0]}</T></View>
-        {low && <Cta label="Nachbestellen" hint="3 Fragen · 20 Sek." onPress={onStart} />}
+        {low && <Cta label="Nachbestellen" hint={`${Q.length} kurze Fragen`} onPress={onStart} />}
         {low && (
           <View style={m.later}>
             <T style={m.capText}>{home.reminder ? `Erinnerung ${fmtShort(home.reminder)} ${fmtTime(home.reminder)}` : 'Nicht jetzt?'}</T>
@@ -149,7 +149,13 @@ function Flow({ home, onCancel, onSent, toast }: { home: Home; onCancel: () => v
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const pick = (k: string, v: string) => { setDraft({ ...draft, [k]: v }); setTimeout(() => setStep((s) => s + 1), 160); };
+  const advancing = useRef(false); // Doppeltipp darf keine Frage überspringen
+  const pick = (k: string, v: string) => {
+    if (advancing.current) return;
+    advancing.current = true;
+    setDraft({ ...draft, [k]: v });
+    setTimeout(() => { setStep((s) => s + 1); advancing.current = false; }, 320);
+  };
   const send = async () => {
     setBusy(true);
     try {
@@ -161,7 +167,10 @@ function Flow({ home, onCancel, onSent, toast }: { home: Home; onCancel: () => v
     <View style={{ gap: 16 }}>
       <View style={m.fhead}>
         <Pressable accessibilityRole="button" onPress={() => (step === 0 ? onCancel() : setStep(step - 1))}><Text style={m.back}>‹ {step ? 'Zurück' : 'Abbrechen'}</Text></Pressable>
-        <Dots total={Q.length + 1} at={step} />
+        <View style={{ alignItems: 'flex-end', gap: 6 }}>
+          <Dots total={Q.length + 1} at={step} />
+          <Text style={m.stepTxt}>{step < Q.length ? `Frage ${step + 1} von ${Q.length}` : 'Fast fertig'}</Text>
+        </View>
       </View>
       {step < Q.length ? (
         <>
@@ -331,7 +340,8 @@ const m = StyleSheet.create({
   arrow: { color: '#fff', fontSize: 22 },
   demo: { color: C.sun, fontFamily: F.textSemi, fontSize: 13, textAlign: 'center', marginTop: 6 },
   fhead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  back: { color: '#fff', fontFamily: F.textSemi, fontSize: 16, paddingVertical: 6 },
+  back: { color: '#fff', fontFamily: F.textSemi, fontSize: 16, paddingVertical: 12, paddingRight: 12 },
+  stepTxt: { color: C.mutedD, fontFamily: F.text, fontSize: 13 },
   q: { fontFamily: F.display, fontSize: 30, lineHeight: 34, color: '#fff' },
   sum: { backgroundColor: C.paper, borderRadius: 20, padding: 16 },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: C.line },

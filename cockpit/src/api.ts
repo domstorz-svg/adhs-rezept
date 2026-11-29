@@ -6,6 +6,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const res = await fetch(`/api/staff${path}`, {
     method: opts.method ?? (opts.body !== undefined ? 'POST' : 'GET'),
     credentials: 'same-origin',
+    keepalive: opts.body !== undefined, // verzögerte Freigabe beim Schliessen des Tabs noch senden
     headers: { 'x-requested-with': 'cockpit', ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}) },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });

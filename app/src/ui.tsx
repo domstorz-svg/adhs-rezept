@@ -1,6 +1,17 @@
-import { ReactNode, useEffect, useRef } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
+import { ReactNode, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
 import { C, F } from './theme';
+
+/** «Bewegung reduzieren» des Systems respektieren (iOS, Android, Web). */
+export function useReducedMotion() {
+  const [r, setR] = useState(false);
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setR).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setR);
+    return () => sub?.remove?.();
+  }, []);
+  return r;
+}
 
 export function T({ children, style, ...p }: { children: ReactNode; style?: TextStyle | TextStyle[]; numberOfLines?: number; accessibilityRole?: 'header' }) {
   return <Text {...p} style={[s.text, style as TextStyle]}>{children}</Text>;
@@ -34,8 +45,9 @@ export function Tile({ label, sub, selected, onPress }: { label: string; sub?: s
 }
 
 export function Card({ children, style }: { children: ReactNode; style?: ViewStyle }) {
+  const reduced = useReducedMotion();
   const a = useRef(new Animated.Value(0)).current;
-  useEffect(() => { Animated.timing(a, { toValue: 1, duration: 320, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(); }, [a]);
+  useEffect(() => { if (reduced) a.setValue(1); else Animated.timing(a, { toValue: 1, duration: 320, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(); }, [a, reduced]);
   return <Animated.View style={[s.card, { opacity: a.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }), transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }, style]}>{children}</Animated.View>;
 }
 
@@ -91,13 +103,14 @@ export function Track({ status }: { status: string }) {
 }
 
 export function Dots({ total, at }: { total: number; at: number }) {
-  return <View style={{ flexDirection: 'row', gap: 6 }}>{Array.from({ length: total }, (_, i) => <View key={i} style={{ width: 22, height: 6, borderRadius: 3, backgroundColor: i <= at ? C.sun : C.lineD }} />)}</View>;
+  return <View style={{ flexDirection: 'row', gap: 6 }} accessibilityLabel={`Schritt ${at + 1} von ${total}`}>{Array.from({ length: total }, (_, i) => <View key={i} style={{ width: 22, height: 6, borderRadius: 3, backgroundColor: i <= at ? C.sun : C.lineD }} />)}</View>;
 }
 
 /** Häkchen mit kurzer Animation als sofortiges Feedback. */
 export function Check() {
+  const reduced = useReducedMotion();
   const a = useRef(new Animated.Value(0)).current;
-  useEffect(() => { Animated.spring(a, { toValue: 1, useNativeDriver: true, friction: 5 }).start(); }, [a]);
+  useEffect(() => { if (reduced) a.setValue(1); else Animated.spring(a, { toValue: 1, useNativeDriver: true, friction: 5 }).start(); }, [a, reduced]);
   return (
     <Animated.View style={[s.check, { transform: [{ scale: a }] }]}>
       <Text style={s.checkMark}>✓</Text>
@@ -137,7 +150,7 @@ export const s = StyleSheet.create({
   card: { backgroundColor: C.paper, borderRadius: 26, padding: 20, gap: 14 },
   whose: { alignSelf: 'flex-start', borderRadius: 999, paddingVertical: 5, paddingHorizontal: 10 },
   whoseText: { fontFamily: F.textSemi, fontSize: 14, letterSpacing: 0.3 },
-  chip: { borderWidth: 1, borderColor: C.line, backgroundColor: '#fff', borderRadius: 999, paddingVertical: 7, paddingHorizontal: 12 },
+  chip: { borderWidth: 1, borderColor: C.line, backgroundColor: '#fff', borderRadius: 999, paddingVertical: 10, paddingHorizontal: 14, minHeight: 44, justifyContent: 'center' },
   chipText: { fontFamily: F.text, fontSize: 15, color: C.ink },
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   pill: { width: '5.4%', height: 14, borderRadius: 7, backgroundColor: C.paper2, borderWidth: 1, borderColor: C.line },

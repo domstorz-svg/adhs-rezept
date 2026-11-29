@@ -44,7 +44,8 @@ export function App() {
   const toast = useCallback((t: string) => {
     setToastMsg(t);
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToastMsg(null), 3200);
+    // Lesezeit nach Länge: mind. 4 s, ca. 60 ms pro Zeichen, höchstens 10 s.
+    toastTimer.current = window.setTimeout(() => setToastMsg(null), Math.min(10_000, Math.max(4000, t.length * 60)));
   }, []);
 
   const loadMe = useCallback(async () => {
@@ -120,6 +121,17 @@ export function App() {
       {toastMsg && <div className="toast" role="status">{toastMsg}</div>}
     </>
   );
+}
+
+/** Dialoge mit Esc schliessen. */
+export function useEscape(onClose: () => void) {
+  const ref = useRef(onClose);
+  ref.current = onClose;
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); ref.current(); } };
+    document.addEventListener('keydown', h);
+    return () => document.removeEventListener('keydown', h);
+  }, []);
 }
 
 export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = [], pollMs?: number) {

@@ -36,7 +36,8 @@ export default function App() {
   }, [lock]);
 
   const showToast = useCallback((t: string) => {
-    setToast(t); clearTimeout(timer.current); timer.current = setTimeout(() => setToast(null), 2800);
+    setToast(t); clearTimeout(timer.current); // Lesezeit nach Länge: mind. 4 s, ca. 60 ms pro Zeichen, höchstens 10 s.
+    timer.current = setTimeout(() => setToast(null), Math.min(10_000, Math.max(4000, t.length * 60)));
   }, []);
 
   const unlocked = (token: string) => { setToken(token); setState({ kind: 'ready' }); };

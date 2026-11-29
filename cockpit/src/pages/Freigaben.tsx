@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, fmtDate, fmtDT, fmtShort, post } from '../api';
-import { useLoad, type Ctx } from '../App';
+import { useEscape, useLoad, type Ctx } from '../App';
 
 type Order = {
   id: string; no: string; createdAt: string; months: 1 | 3; medication: string; dose: string;
@@ -16,6 +16,9 @@ const FLAG_TEXT: Record<string, string> = {
   TERMIN_GEBUCHT: 'Kontrolle verlangt, Patient hat einen Termin gebucht.',
 };
 
+const UNDO_MS = 5000;
+type Pending = { id: string; name: string; kind: 'approve' | 'control'; body: object; timer: number };
+
 export function Freigaben({ ctx }: { ctx: Ctx }) {
   const { data, error, reload } = useLoad<Order[]>(() => api('/orders/open'), [], 15_000);
   const [mode, setMode] = useState<'fokus' | 'liste'>('fokus');
@@ -23,11 +26,44 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
   const [done, setDone] = useState(0);
   const [modal, setModal] = useState<null | 'approve3' | 'reject'>(null);
   const [busy, setBusy] = useState(false);
-  const open = data ?? [];
+  // Rückgängig-Fenster: Freigabe/Kontrolle wird erst nach UNDO_MS gesendet. Schützt vor versehentlichem Tastendruck.
+  const [pending, setPending] = useState<Pending | null>(null);
+  const pendingRef = useRef<Pending | null>(null);
+  const open = (data ?? []).filter((o) => o.id !== pending?.id);
   const cur = open.find((o) => o.id === selected) ?? open[0];
 
-  const act = async (kind: 'approve' | 'control' | 'reject', body: object = {}) => {
+  const commit = async (p: Pending) => {
+    window.clearTimeout(p.timer);
+    if (pendingRef.current === p) { pendingRef.current = null; setPending(null); }
+    try {
+      await post(`/orders/${p.id}/${p.kind}`, p.body);
+      ctx.toast(p.kind === 'approve' ? `${p.name}: freigegeben. Die App zeigt den neuen Status.` : `${p.name} bekommt Terminvorschläge.`);
+      setDone((d) => d + 1);
+    } catch (e) { ctx.toast((e as ApiError).message); } finally { reload(); ctx.refreshCounts(); }
+  };
+  const flush = () => { if (pendingRef.current) void commit(pendingRef.current); };
+  const undo = () => {
+    const p = pendingRef.current;
+    if (!p) return;
+    window.clearTimeout(p.timer); pendingRef.current = null; setPending(null); setSelected(p.id);
+  };
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+  useEffect(() => {
+    const h = () => flushRef.current();
+    window.addEventListener('pagehide', h);
+    return () => { window.removeEventListener('pagehide', h); h(); };
+  }, []);
+
+  const act = async (kind: 'approve' | 'control' | 'reject', body: object = {}, immediate = false) => {
     if (!cur || !cur.canDecide || busy) return;
+    flush();
+    if (kind !== 'reject' && !immediate) {
+      const p: Pending = { id: cur.id, name: cur.patient.name, kind, body, timer: 0 };
+      p.timer = window.setTimeout(() => void commit(p), UNDO_MS);
+      pendingRef.current = p; setPending(p); setSelected(null);
+      return;
+    }
     setBusy(true);
     try {
       await post(`/orders/${cur.id}/${kind}`, body);
@@ -42,12 +78,14 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
     const i = open.indexOf(cur); setSelected(open[(i + 1) % open.length].id);
   };
 
-  const keys = useRef({ approve, skip, act, mode, modal });
-  keys.current = { approve, skip, act, mode, modal };
+  const keys = useRef({ approve, skip, act, undo, mode, modal });
+  keys.current = { approve, skip, act, undo, mode, modal };
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const k = keys.current;
-      if (k.mode !== 'fokus' || k.modal || (e.target as HTMLElement).closest('input,textarea,select') || e.metaKey || e.ctrlKey) return;
+      if (k.modal || (e.target as HTMLElement).closest('input,textarea,select') || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      if (e.key === 'z' || e.key === 'Z' || e.key === 'Escape') { k.undo(); return; }
+      if (k.mode !== 'fokus') return;
       if (e.key === 'f' || e.key === 'F') k.approve();
       else if (e.key === 'k' || e.key === 'K') k.act('control');
       else if (e.key === 'ArrowRight') k.skip();
@@ -55,6 +93,14 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
     document.addEventListener('keydown', h);
     return () => document.removeEventListener('keydown', h);
   }, []);
+
+  const undoBar = pending && (
+    <div className="undo" role="status" key={pending.id}>
+      <span><b>{pending.name}</b>: {pending.kind === 'approve' ? 'wird freigegeben' : 'Kontrolle wird verlangt'} …</span>
+      <button className="sbtn ghost" onClick={undo}>Rückgängig <kbd>Z</kbd></button>
+      <span className="undo-bar" style={{ animationDuration: `${UNDO_MS}ms` }} aria-hidden="true" />
+    </div>
+  );
 
   const head = (
     <div className="mhead">
@@ -67,10 +113,10 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
   );
   if (error) return <>{head}<p className="err">{error}</p></>;
   if (!data) return head;
-  if (!open.length) return <>{head}<div className="zero"><h3>Alles <b>erledigt.</b></h3><p>{done ? `${done} Bestellung${done > 1 ? 'en' : ''} in dieser Sitzung bearbeitet. ` : 'Keine offenen Bestellungen. '}Neue erscheinen hier von selbst.</p></div></>;
+  if (!open.length) return <>{head}{undoBar}<div className="zero"><h3>Alles <b>erledigt.</b></h3><p>{done ? `${done} Bestellung${done > 1 ? 'en' : ''} in dieser Sitzung bearbeitet. ` : 'Keine offenen Bestellungen. '}Neue erscheinen hier von selbst.</p></div></>;
 
   if (mode === 'liste') return (
-    <>{head}
+    <>{head}{undoBar}
       <div className="list">{open.map((o) => (
         <button key={o.id} className="row" onClick={() => { setSelected(o.id); setMode('fokus'); }}>
           <span className={`stripe s-${urg(o.supplyDays)}`} />
@@ -84,7 +130,7 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
   const o = cur!;
   const idx = open.indexOf(o);
   return (
-    <>{head}
+    <>{head}{undoBar}
       <div className="queue" aria-label="Warteschlange">{open.map((x, i) => <span key={x.id} className={`qdot ${i === idx ? 'cur' : ''}`} />)}</div>
       <article className="focus" key={o.id} aria-label={`Bestellung ${o.no}`}>
         <div className="fleft">
@@ -100,7 +146,7 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
             <button className="btn" onClick={skip} disabled={open.length < 2}>Später <kbd>→</kbd></button>
           </div>
           <button className="linkbtn" onClick={() => setModal('reject')} disabled={!o.canDecide}>Ablehnen und Patient per Nachricht informieren</button>
-          {o.canDecide ? <div className="hint">Tastatur: F freigeben, K Kontrolle verlangen, Pfeil rechts überspringen.</div>
+          {o.canDecide ? <div className="hint">Tastatur: F freigeben, K Kontrolle verlangen, Pfeil rechts überspringen, Z rückgängig (5 Sek.).</div>
             : <div className="hint">Nur die verschreibende Ärztin ({o.patient.doctor}) kann freigeben.</div>}
         </div>
         <div className="fright">
@@ -117,7 +163,7 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
           </dl>
         </div>
       </article>
-      {modal === 'approve3' && <Approve3 name={o.patient.name} busy={busy} onClose={() => setModal(null)} onApprove={(months, justified) => act('approve', { months, justified })} />}
+      {modal === 'approve3' && <Approve3 name={o.patient.name} busy={busy} onClose={() => setModal(null)} onApprove={(months, justified) => act('approve', { months, justified }, true)} />}
       {modal === 'reject' && <Reject name={o.patient.name} busy={busy} onClose={() => setModal(null)} onReject={(reason) => act('reject', { reason })} />}
     </>
   );
@@ -125,6 +171,7 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
 
 function Approve3({ name, busy, onClose, onApprove }: { name: string; busy: boolean; onClose: () => void; onApprove: (m: 1 | 3, j: boolean) => void }) {
   const [j, setJ] = useState(false);
+  useEscape(onClose);
   return (
     <div className="modal-bg" role="dialog" aria-modal="true" aria-label="3-Monats-Menge freigeben" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -141,6 +188,7 @@ function Approve3({ name, busy, onClose, onApprove }: { name: string; busy: bool
 
 function Reject({ name, busy, onClose, onReject }: { name: string; busy: boolean; onClose: () => void; onReject: (r: string) => void }) {
   const [r, setR] = useState('Wir können deine Bestellung so nicht freigeben und melden uns heute telefonisch bei dir.');
+  useEscape(onClose);
   return (
     <div className="modal-bg" role="dialog" aria-modal="true" aria-label="Bestellung ablehnen" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, ApiError, fmtDate, fmtDT, post } from '../api';
-import { useLoad, type Ctx } from '../App';
+import { useEscape, useLoad, type Ctx } from '../App';
 
 type P = { id: string; ref: string; name: string; birthYear: number; site: string; pharmacy: string; doctor: string; medication: string; devices: number; activatedAt: string | null; codePending: boolean };
 type Meta = { sites: { id: string; name: string }[]; pharmacies: { id: string; name: string; city: string }[]; doctors: { id: string; display_name: string }[] };
@@ -75,6 +75,7 @@ function NewPatient({ meta, onClose, onCreated, ctx }: { meta: Meta; onClose: ()
       ctx.toast(`${r.ref} angelegt.`); onCreated(f.name, r.activationCode);
     } catch (e) { setErr((e as ApiError).message); }
   };
+  useEscape(onClose);
   return (
     <div className="modal-bg" role="dialog" aria-modal="true" aria-label="Patient anlegen" onClick={onClose}>
       <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
