@@ -1,0 +1,439 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
+import QRCode from 'qrcode';
+import { randomInt } from 'node:crypto';
+import { z } from 'zod';
+import { config } from '../config.js';
+import { one, pool, q, tx } from '../db.js';
+import { decJson, decrypt, encJson, encrypt, newToken, newTotpSecret, sha256, totpNow, totpUri, verifyTotp } from '../crypto.js';
+import { audit, verifyChain, type Actor } from '../audit.js';
+import { HttpError, parse } from '../http.js';
+import { allow, COOKIE, loadSession, requireStaff, setSessionCookie, type Role } from '../staffAuth.js';
+import { CHECKIN_OK, controlDue, daysSince, orderNo, supplyDays } from '../domain.js';
+
+const actorOf = (req: FastifyRequest): Actor => ({ type: 'STAFF', id: req.staff!.id, label: `${req.staff!.display_name} (${roleLabel[req.staff!.role]})` });
+export const roleLabel: Record<Role, string> = { ARZT: 'Ärztin/Arzt', MPA: 'MPA', LEITUNG: 'Praxisleitung', ADMIN: 'Admin' };
+
+// Gleiche Rechenzeit auch bei unbekannter E-Mail (kein Ausspähen gültiger Konten).
+let dummyHash: Promise<string> | undefined;
+const getDummyHash = () => (dummyHash ??= hashPassword(newToken()));
+
+// Aktivierungscode ohne verwechselbare Zeichen (kein 0/O, 1/I/L).
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export function newActivationCode() {
+  const s = Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
+  return `${s.slice(0, 4)}-${s.slice(4)}`;
+}
+export const normCode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+const name = (enc: string) => decrypt(enc);
+
+async function orderForDecision(c: any, id: string, staffId: string) {
+  const o = await one('select o.*, p.doctor_id, p.name_enc from rx_order o join patient p on p.id = o.patient_id where o.id = $1 for update of o', [id], c);
+  if (!o) throw new HttpError(404, 'Bestellung nicht gefunden');
+  if (o.doctor_id !== staffId) throw new HttpError(403, 'Nur die verschreibende Ärztin kann entscheiden', 'NOT_PRESCRIBER');
+  if (o.status !== 'EINGEGANGEN') throw new HttpError(409, 'Bestellung wurde bereits bearbeitet', 'CONFLICT');
+  return o;
+}
+
+async function sendPracticeMessage(c: any, patientId: string, staffId: string | null, body: string) {
+  await c.query('insert into message (patient_id, from_patient, staff_id, body_enc) values ($1, false, $2, $3)', [patientId, staffId, encrypt(body)]);
+}
+
+export async function staffRoutes(app: FastifyInstance) {
+  // ---------------- Anmeldung ----------------
+  app.post('/api/staff/auth/login', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const body = parse(z.object({ email: z.string().email().max(200), password: z.string().min(1).max(200) }), req.body);
+    const email = body.email.toLowerCase().trim();
+    const u = await one('select * from staff_user where email = $1 and active', [email]);
+    if (u?.locked_until && new Date(u.locked_until) > new Date()) {
+      throw new HttpError(423, `Konto vorübergehend gesperrt. Bitte in ${config.lockMinutes} Minuten erneut versuchen.`, 'LOCKED');
+    }
+    const ok = await argonVerify(u?.password_hash ?? (await getDummyHash()), body.password).catch(() => false);
+    if (!u || !ok) {
+      await tx(async (c) => {
+        if (u) {
+          const r = await one('update staff_user set failed_logins = failed_logins + 1, locked_until = case when failed_logins + 1 >= $2 then now() + ($3 || \' minutes\')::interval else null end where id = $1 returning failed_logins, locked_until', [u.id, config.maxLoginFailures, String(config.lockMinutes)], c);
+          await audit(c, { type: 'SYSTEM', label: 'Anmeldung' }, r.locked_until ? 'auth.account_locked' : 'auth.login_failed', 'staff_user', u.id, { email }, req.ip);
+        } else {
+          await audit(c, { type: 'SYSTEM', label: 'Anmeldung' }, 'auth.login_failed', null, null, { email }, req.ip);
+        }
+      });
+      throw new HttpError(401, 'E-Mail oder Passwort falsch', 'BAD_CREDENTIALS');
+    }
+    const token = newToken();
+    await tx(async (c) => {
+      await c.query('update staff_user set failed_logins = 0, locked_until = null where id = $1', [u.id]);
+      await c.query(`insert into staff_session (user_id, token_hash, stage, expires_at, ip, user_agent) values ($1,$2,'MFA', now() + interval '10 minutes', $3, $4)`, [u.id, sha256(token), req.ip, String(req.headers['user-agent'] ?? '').slice(0, 300)]);
+      await audit(c, { type: 'STAFF', id: u.id, label: u.display_name }, 'auth.password_ok', 'staff_user', u.id, {}, req.ip);
+    });
+    setSessionCookie(reply, token);
+    return { next: u.totp_enabled ? 'MFA' : 'MFA_SETUP', name: u.display_name };
+  });
+
+  app.post('/api/staff/auth/mfa/setup', async (req) => {
+    const s = await loadSession(req, 'MFA');
+    const u = await one('select * from staff_user where id = $1', [s.user_id]);
+    if (u.totp_enabled) throw new HttpError(400, 'Zwei-Faktor ist bereits eingerichtet');
+    const secret = newTotpSecret();
+    await pool.query('update staff_session set pending_totp_secret_enc = $1 where id = $2', [encrypt(secret), s.id]);
+    const uri = totpUri(secret, u.email);
+    return { secret, uri, qr: await QRCode.toDataURL(uri, { margin: 1, width: 220 }) };
+  });
+
+  app.post('/api/staff/auth/mfa/verify', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const { code } = parse(z.object({ code: z.string().regex(/^\d{6}$/) }), req.body);
+    const s = await loadSession(req, 'MFA');
+    const u = await one('select * from staff_user where id = $1', [s.user_id]);
+    const secret = u.totp_enabled ? decrypt(u.totp_secret_enc) : s.pending_totp_secret_enc ? decrypt(s.pending_totp_secret_enc) : null;
+    if (!secret) throw new HttpError(400, 'Zuerst Zwei-Faktor einrichten');
+    if (!verifyTotp(secret, code)) {
+      const r = await one('update staff_session set mfa_attempts = mfa_attempts + 1, revoked_at = case when mfa_attempts + 1 >= 5 then now() end where id = $1 returning revoked_at', [s.id]);
+      await tx((c) => audit(c, { type: 'STAFF', id: u.id, label: u.display_name }, 'auth.mfa_failed', 'staff_user', u.id, {}, req.ip));
+      throw new HttpError(401, r.revoked_at ? 'Zu viele Versuche. Bitte neu anmelden.' : 'Code stimmt nicht', 'BAD_CODE');
+    }
+    // Neue Sitzungs-ID nach erfolgreicher 2FA (Schutz vor Session Fixation).
+    const token = newToken();
+    await tx(async (c) => {
+      await c.query('update staff_session set revoked_at = now() where id = $1', [s.id]);
+      if (!u.totp_enabled) {
+        await c.query('update staff_user set totp_secret_enc = $1, totp_enabled = true where id = $2', [encrypt(secret), u.id]);
+        await audit(c, { type: 'STAFF', id: u.id, label: u.display_name }, 'auth.mfa_enrolled', 'staff_user', u.id, {}, req.ip);
+      }
+      await c.query(`insert into staff_session (user_id, token_hash, stage, expires_at, ip, user_agent) values ($1,$2,'FULL', now() + ($3 || ' hours')::interval, $4, $5)`, [u.id, sha256(token), String(config.staffMaxHours), req.ip, String(req.headers['user-agent'] ?? '').slice(0, 300)]);
+      await audit(c, { type: 'STAFF', id: u.id, label: u.display_name }, 'auth.login', 'staff_user', u.id, {}, req.ip);
+    });
+    setSessionCookie(reply, token);
+    return { ok: true };
+  });
+
+  // Nur im Demo-Modus: zeigt den aktuellen 2FA-Code, damit Testpersonen ohne Authenticator-App durchkommen.
+  app.get('/api/staff/auth/demo-code', async (req) => {
+    if (!config.demoMode) throw new HttpError(404, 'Nicht verfügbar');
+    const s = await loadSession(req, 'MFA');
+    const u = await one('select * from staff_user where id = $1', [s.user_id]);
+    const secret = u.totp_enabled ? decrypt(u.totp_secret_enc) : s.pending_totp_secret_enc ? decrypt(s.pending_totp_secret_enc) : null;
+    if (!secret) throw new HttpError(400, 'Zuerst Zwei-Faktor einrichten');
+    return { code: totpNow(secret) };
+  });
+
+  app.get('/api/staff/auth/me', async (req) => {
+    await requireStaff(req);
+    return { ...req.staff, roleLabel: roleLabel[req.staff!.role], demoMode: config.demoMode, idleMinutes: config.staffIdleMinutes };
+  });
+
+  app.post('/api/staff/auth/logout', async (req, reply) => {
+    const token = req.cookies[COOKIE];
+    if (token) {
+      const s = await one('update staff_session set revoked_at = now() where token_hash = $1 and revoked_at is null returning user_id', [sha256(token)]);
+      if (s) await tx((c) => audit(c, { type: 'STAFF', id: s.user_id, label: 'Abmeldung' }, 'auth.logout', 'staff_user', s.user_id, {}, req.ip));
+    }
+    reply.clearCookie(COOKIE, { path: '/api/staff' });
+    return { ok: true };
+  });
+
+  app.get('/api/staff/demo-accounts', async () => {
+    if (!config.demoMode) throw new HttpError(404, 'Nicht verfügbar');
+    return q(`select email, display_name, role from staff_user where active order by case role when 'ARZT' then 1 when 'MPA' then 2 when 'LEITUNG' then 3 else 4 end, email`);
+  });
+
+  // ---------------- ab hier: angemeldet mit 2FA ----------------
+  app.register(async (r) => {
+    r.addHook('preHandler', requireStaff);
+
+    r.get('/api/staff/overview', async (req) => {
+      const u = req.staff!;
+      const [f] = await q(`select count(*)::int n from rx_order o join patient p on p.id = o.patient_id where o.status = 'EINGEGANGEN' and ($1::uuid is null or p.doctor_id = $1)`, [u.role === 'ARZT' ? u.id : null]);
+      const [v] = await q(`select count(*)::int n from rx_order where status in ('FREIGEGEBEN','VERSENDET')`);
+      const pts = await q('select last_control_at from patient');
+      const [m] = await q('select count(*)::int n from message where from_patient and read_at is null');
+      return { freigabe: f.n, versand: v.n, recall: pts.filter((p) => controlDue(p.last_control_at)).length, nachrichten: m.n };
+    });
+
+    // ---- Freigaben ----
+    r.get('/api/staff/orders/open', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
+      const u = req.staff!;
+      const rows = await q(
+        `select o.*, p.ref, p.name_enc, p.birth_year, p.last_control_at, p.doctor_id, s.name site, ph.name pharmacy, d.display_name doctor,
+                m.tablets_on_hand, m.tablets_per_day, m.counted_at,
+                (select max(o2.shipped_at) from rx_order o2 where o2.patient_id = o.patient_id and o2.shipped_at is not null) last_rx_at,
+                (select min(a.starts_at) from appointment_slot a where a.patient_id = o.patient_id and a.starts_at > now()) next_appointment
+           from rx_order o join patient p on p.id = o.patient_id join site s on s.id = p.site_id
+           join pharmacy ph on ph.id = p.pharmacy_id join medication m on m.id = o.medication_id join staff_user d on d.id = p.doctor_id
+          where o.status = 'EINGEGANGEN' and ($1::uuid is null or p.doctor_id = $1)`, [u.role === 'ARZT' ? u.id : null]);
+      const list = rows.map((o) => {
+        const checkin = decJson(o.checkin_enc);
+        return {
+          id: o.id, no: orderNo(o.no), createdAt: o.created_at, months: o.months, medication: o.medication_name, dose: o.dose_schema,
+          patient: { ref: o.ref, name: name(o.name_enc), birthYear: o.birth_year, site: o.site, pharmacy: o.pharmacy, doctor: o.doctor },
+          supplyDays: supplyDays(o), supplyAtOrder: o.supply_days_at_order,
+          lastControlAt: o.last_control_at, controlDue: controlDue(o.last_control_at), daysSinceControl: daysSince(o.last_control_at),
+          lastRxAt: o.last_rx_at, nextAppointment: o.next_appointment,
+          checkin, checkinFlags: Object.entries(checkin).filter(([, v]) => !CHECKIN_OK.has(String(v))).map(([k]) => k),
+          flags: o.flags, canDecide: u.role === 'ARZT' && o.doctor_id === u.id,
+        };
+      }).sort((a, b) => a.supplyDays - b.supplyDays);
+      await tx((c) => audit(c, actorOf(req), 'orders.viewed', 'rx_order', null, { orders: list.map((o) => o.no) }, req.ip));
+      return list;
+    });
+
+    r.post('/api/staff/orders/:id/approve', { preHandler: allow('ARZT') }, async (req) => {
+      const { id } = req.params as { id: string };
+      const b = parse(z.object({ months: z.union([z.literal(1), z.literal(3)]), justified: z.boolean().optional() }), req.body);
+      if (b.months === 3 && !b.justified) throw new HttpError(400, 'Für 3 Monate muss die Begründung in der Krankengeschichte bestätigt sein', 'JUSTIFICATION');
+      return tx(async (c) => {
+        const o = await orderForDecision(c, id, req.staff!.id);
+        await c.query(`update rx_order set status = 'FREIGEGEBEN', approved_months = $2, decided_by = $3, decided_at = now(), updated_at = now() where id = $1`, [id, b.months, req.staff!.id]);
+        await audit(c, actorOf(req), 'order.approved', 'rx_order', orderNo(o.no), { months: b.months, requested: o.months, justified: !!b.justified }, req.ip);
+        return { ok: true };
+      });
+    });
+
+    r.post('/api/staff/orders/:id/control', { preHandler: allow('ARZT') }, async (req) => {
+      const { id } = req.params as { id: string };
+      return tx(async (c) => {
+        const o = await orderForDecision(c, id, req.staff!.id);
+        await c.query(`update rx_order set status = 'KONTROLLE', decided_by = $2, decided_at = now(), updated_at = now() where id = $1`, [id, req.staff!.id]);
+        await sendPracticeMessage(c, o.patient_id, req.staff!.id, 'Bevor wir das nächste Rezept ausstellen, möchten wir dich kurz sehen. Wähle in der App einen Termin für eine Video-Kontrolle.');
+        await audit(c, actorOf(req), 'order.control_requested', 'rx_order', orderNo(o.no), {}, req.ip);
+        return { ok: true };
+      });
+    });
+
+    r.post('/api/staff/orders/:id/reject', { preHandler: allow('ARZT') }, async (req) => {
+      const { id } = req.params as { id: string };
+      const b = parse(z.object({ reason: z.string().trim().min(3).max(1000) }), req.body);
+      return tx(async (c) => {
+        const o = await orderForDecision(c, id, req.staff!.id);
+        await c.query(`update rx_order set status = 'ABGELEHNT', reject_reason_enc = $2, decided_by = $3, decided_at = now(), updated_at = now() where id = $1`, [id, encrypt(b.reason), req.staff!.id]);
+        await sendPracticeMessage(c, o.patient_id, req.staff!.id, b.reason);
+        await audit(c, actorOf(req), 'order.rejected', 'rx_order', orderNo(o.no), {}, req.ip);
+        return { ok: true };
+      });
+    });
+
+    // ---- Versand ----
+    r.get('/api/staff/shipping', { preHandler: allow('ARZT', 'MPA') }, async () => {
+      const rows = await q(
+        `select o.*, p.ref, p.name_enc, ph.name pharmacy, ph.hin_address, d.display_name doctor
+           from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = o.decided_by
+          where o.status in ('FREIGEGEBEN','VERSENDET') or (o.status = 'BEREIT' and o.ready_at > now() - interval '3 days')
+          order by o.status, o.decided_at`);
+      return rows.map((o) => ({ id: o.id, no: orderNo(o.no), status: o.status, patient: { ref: o.ref, name: name(o.name_enc) }, medication: o.medication_name, dose: o.dose_schema, months: o.approved_months, pharmacy: o.pharmacy, pharmacyHin: o.hin_address, doctor: o.doctor, decidedAt: o.decided_at, formNo: o.rx_form_no, shippedAt: o.shipped_at }));
+    });
+
+    r.get('/api/staff/orders/:id/print', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
+      const { id } = req.params as { id: string };
+      const o = await one(
+        `select o.*, p.ref, p.name_enc, p.birth_year, ph.name pharmacy, ph.city pharmacy_city, d.display_name doctor, m.tablets_per_day
+           from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id
+           join staff_user d on d.id = o.decided_by join medication m on m.id = o.medication_id
+          where o.id = $1 and o.status in ('FREIGEGEBEN','VERSENDET','BEREIT')`, [id]);
+      if (!o) throw new HttpError(404, 'Nicht gefunden');
+      await tx((c) => audit(c, actorOf(req), 'rx.print_viewed', 'rx_order', orderNo(o.no), {}, req.ip));
+      const days = o.approved_months * 30;
+      return { no: orderNo(o.no), patient: name(o.name_enc), ref: o.ref, birthYear: o.birth_year, medication: o.medication_name, dose: o.dose_schema, months: o.approved_months, quantity: Math.ceil(days * o.tablets_per_day), doctor: o.doctor, pharmacy: `${o.pharmacy}, ${o.pharmacy_city}`, decidedAt: o.decided_at };
+    });
+
+    r.post('/api/staff/orders/:id/ship', { preHandler: allow('MPA') }, async (req) => {
+      const { id } = req.params as { id: string };
+      const b = parse(z.object({ formNo: z.string().trim().regex(/^[A-Za-z0-9 \-]{4,30}$/) }), req.body);
+      return tx(async (c) => {
+        const o = await one(`select o.*, ph.name pharmacy, ph.hin_address from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id where o.id = $1 for update of o`, [id], c);
+        if (!o || o.status !== 'FREIGEGEBEN') throw new HttpError(409, 'Nur freigegebene Bestellungen können versendet werden');
+        await c.query(`update rx_order set status = 'VERSENDET', rx_form_no = $2, shipped_by = $3, shipped_at = now(), updated_at = now() where id = $1`, [id, b.formNo, req.staff!.id]);
+        await audit(c, actorOf(req), 'rx.shipped', 'rx_order', orderNo(o.no), { formNo: b.formNo, pharmacy: o.pharmacy, hinNotice: `simuliert an ${o.hin_address}` }, req.ip);
+        return { ok: true };
+      });
+    });
+
+    // Im echten Betrieb meldet das die Apotheke selbst (z. B. Link in der HIN-Vorankündigung). Hier simuliert.
+    r.post('/api/staff/orders/:id/ready', { preHandler: allow('MPA') }, async (req) => {
+      const { id } = req.params as { id: string };
+      return tx(async (c) => {
+        const o = await one(`select o.*, ph.name pharmacy from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id where o.id = $1 for update of o`, [id], c);
+        if (!o || o.status !== 'VERSENDET') throw new HttpError(409, 'Nur versendete Rezepte können als bereit gemeldet werden');
+        await c.query(`update rx_order set status = 'BEREIT', ready_at = now(), updated_at = now() where id = $1`, [id]);
+        await audit(c, { type: 'PHARMACY', label: `${o.pharmacy} (simuliert durch ${req.staff!.display_name})` }, 'rx.ready_for_pickup', 'rx_order', orderNo(o.no), {}, req.ip);
+        return { ok: true };
+      });
+    });
+
+    // ---- Kontrollen ----
+    r.get('/api/staff/recall', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
+      const u = req.staff!;
+      const rows = await q(
+        `select p.id, p.ref, p.name_enc, p.last_control_at, p.doctor_id, s.name site, d.display_name doctor,
+                (select min(a.starts_at) from appointment_slot a where a.patient_id = p.id and a.starts_at > now()) next_appointment
+           from patient p join site s on s.id = p.site_id join staff_user d on d.id = p.doctor_id
+          where ($1::uuid is null or p.doctor_id = $1) order by p.last_control_at nulls first`, [u.role === 'ARZT' ? u.id : null]);
+      return rows.map((p) => ({ id: p.id, ref: p.ref, name: name(p.name_enc), site: p.site, doctor: p.doctor, lastControlAt: p.last_control_at, due: controlDue(p.last_control_at), nextAppointment: p.next_appointment, canMarkDone: u.role === 'ARZT' && p.doctor_id === u.id }));
+    });
+
+    r.post('/api/staff/patients/:id/invite', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
+      const { id } = req.params as { id: string };
+      return tx(async (c) => {
+        const p = await one('select ref from patient where id = $1', [id], c);
+        if (!p) throw new HttpError(404, 'Nicht gefunden');
+        await sendPracticeMessage(c, id, req.staff!.id, 'Deine Kontrolle ist fällig. Unter «Termine» findest du freie Video-Kontrollen, ein Tipp genügt.');
+        await audit(c, actorOf(req), 'recall.invited', 'patient', p.ref, {}, req.ip);
+        return { ok: true };
+      });
+    });
+
+    r.post('/api/staff/patients/:id/control-done', { preHandler: allow('ARZT') }, async (req) => {
+      const { id } = req.params as { id: string };
+      return tx(async (c) => {
+        const p = await one('select ref, doctor_id from patient where id = $1', [id], c);
+        if (!p) throw new HttpError(404, 'Nicht gefunden');
+        if (p.doctor_id !== req.staff!.id) throw new HttpError(403, 'Nur die behandelnde Ärztin');
+        await c.query('update patient set last_control_at = now() where id = $1', [id]);
+        await audit(c, actorOf(req), 'control.done', 'patient', p.ref, {}, req.ip);
+        return { ok: true };
+      });
+    });
+
+    // ---- Nachrichten ----
+    r.get('/api/staff/messages', { preHandler: allow('ARZT', 'MPA') }, async () => {
+      const rows = await q(
+        `select p.id, p.ref, p.name_enc, max(m.created_at) last_at,
+                count(*) filter (where m.from_patient and m.read_at is null)::int unread
+           from message m join patient p on p.id = m.patient_id group by p.id order by unread desc, last_at desc`);
+      return rows.map((p) => ({ patientId: p.id, ref: p.ref, name: name(p.name_enc), lastAt: p.last_at, unread: p.unread }));
+    });
+
+    r.get('/api/staff/messages/:patientId', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
+      const { patientId } = req.params as { patientId: string };
+      const p = await one('select ref, name_enc from patient where id = $1', [patientId]);
+      if (!p) throw new HttpError(404, 'Nicht gefunden');
+      const rows = await q('select m.*, s.display_name staff from message m left join staff_user s on s.id = m.staff_id where patient_id = $1 order by created_at', [patientId]);
+      await tx(async (c) => {
+        await c.query('update message set read_at = now() where patient_id = $1 and from_patient and read_at is null', [patientId]);
+        await audit(c, actorOf(req), 'messages.viewed', 'patient', p.ref, {}, req.ip);
+      });
+      return { name: name(p.name_enc), ref: p.ref, messages: rows.map((m) => ({ id: m.id, fromPatient: m.from_patient, staff: m.staff, body: decrypt(m.body_enc), at: m.created_at })) };
+    });
+
+    r.post('/api/staff/messages/:patientId', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
+      const { patientId } = req.params as { patientId: string };
+      const b = parse(z.object({ body: z.string().trim().min(1).max(2000) }), req.body);
+      return tx(async (c) => {
+        const p = await one('select ref from patient where id = $1', [patientId], c);
+        if (!p) throw new HttpError(404, 'Nicht gefunden');
+        await sendPracticeMessage(c, patientId, req.staff!.id, b.body);
+        await audit(c, actorOf(req), 'message.sent', 'patient', p.ref, {}, req.ip);
+        return { ok: true };
+      });
+    });
+
+    // ---- Betäubungsmittel-Übersicht ----
+    r.get('/api/staff/btm', { preHandler: allow('ARZT', 'LEITUNG') }, async (req) => {
+      const showNames = req.staff!.role === 'ARZT';
+      const rows = await q(
+        `select o.*, p.ref, p.name_enc, ph.name pharmacy from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id
+          where o.rx_form_no is not null order by o.shipped_at desc limit 200`);
+      await tx((c) => audit(c, actorOf(req), 'btm.viewed', null, null, {}, req.ip));
+      return rows.map((o) => ({ no: orderNo(o.no), formNo: o.rx_form_no, patient: showNames ? name(o.name_enc) : o.ref, medication: o.medication_name, months: o.approved_months, pharmacy: o.pharmacy, shippedAt: o.shipped_at, status: o.status, flags: o.flags }));
+    });
+
+    // ---- Protokoll ----
+    r.get('/api/staff/audit', { preHandler: allow('ARZT', 'LEITUNG', 'ADMIN') }, async (req) => {
+      const { reads } = req.query as { reads?: string };
+      const rows = await q(
+        `select id, at, actor_type, actor_label, action, entity, entity_id, details, ip, hash from audit_log
+          where ($1 or action not like '%.viewed') order by id desc limit 300`, [reads === '1']);
+      return rows;
+    });
+    r.get('/api/staff/audit/verify', { preHandler: allow('ARZT', 'LEITUNG', 'ADMIN') }, async () => verifyChain(pool));
+
+    // ---- Auswertung (nur Kennzahlen, keine Namen) ----
+    r.get('/api/staff/stats', { preHandler: allow('LEITUNG', 'ADMIN') }, async () => {
+      const byStatus = await q(`select status, count(*)::int n from rx_order group by status`);
+      const [t] = await q(`select round(avg(extract(epoch from decided_at - created_at)) / 3600, 1) hours, count(*)::int n from rx_order where decided_at is not null`);
+      const [w] = await q(`select count(*)::int n from rx_order where created_at > now() - interval '7 days'`);
+      const sites = await q(`select s.name, count(o.id)::int orders, count(distinct p.id)::int patients from site s left join patient p on p.site_id = s.id left join rx_order o on o.patient_id = p.id group by s.name order by s.name`);
+      const meds = await q('select m.*, p.ref from medication m join patient p on p.id = m.patient_id');
+      const openPatients = new Set((await q(`select patient_id from rx_order where status in ('EINGEGANGEN','KONTROLLE','FREIGEGEBEN','VERSENDET','BEREIT')`)).map((r) => r.patient_id));
+      const gaps = meds.filter((m) => supplyDays(m) === 0).length;
+      const atRisk = meds.filter((m) => supplyDays(m) <= 5 && !openPatients.has(m.patient_id)).length;
+      return { byStatus, avgHoursToDecision: t.hours, decided: t.n, lastWeek: w.n, sites, gaps, atRisk, mails: 0 };
+    });
+
+    // ---- Verwaltung ----
+    r.get('/api/staff/meta', { preHandler: allow('ADMIN', 'MPA') }, async () => ({
+      sites: await q('select id, name from site order by name'),
+      pharmacies: await q('select id, name, city from pharmacy order by name'),
+      doctors: await q(`select id, display_name from staff_user where role = 'ARZT' and active order by display_name`),
+    }));
+
+    r.get('/api/staff/patients', { preHandler: allow('ADMIN', 'MPA') }, async () => {
+      const rows = await q(
+        `select p.id, p.ref, p.name_enc, p.birth_year, p.activated_at, p.activation_expires_at, s.name site, ph.name pharmacy, d.display_name doctor, m.name medication,
+                (select count(*)::int from patient_device x where x.patient_id = p.id and x.revoked_at is null) devices
+           from patient p join site s on s.id = p.site_id join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = p.doctor_id
+           left join medication m on m.patient_id = p.id order by p.ref`);
+      return rows.map((p) => ({ id: p.id, ref: p.ref, name: name(p.name_enc), birthYear: p.birth_year, site: p.site, pharmacy: p.pharmacy, doctor: p.doctor, medication: p.medication, devices: p.devices, activatedAt: p.activated_at, codePending: !!p.activation_expires_at && new Date(p.activation_expires_at) > new Date() }));
+    });
+
+    r.post('/api/staff/patients', { preHandler: allow('ADMIN', 'MPA') }, async (req) => {
+      const b = parse(z.object({
+        name: z.string().trim().min(2).max(80), birthYear: z.number().int().min(1920).max(2020),
+        siteId: z.string().uuid(), pharmacyId: z.string().uuid(), doctorId: z.string().uuid(),
+        medication: z.string().trim().min(2).max(80), doseSchema: z.string().regex(/^\d(-\d){2,3}$/), tabletsOnHand: z.number().int().min(0).max(1000),
+      }), req.body);
+      const tpd = b.doseSchema.split('-').reduce((s, x) => s + Number(x), 0);
+      if (tpd <= 0) throw new HttpError(400, 'Dosis muss mindestens 1 Tablette pro Tag ergeben');
+      const code = newActivationCode();
+      return tx(async (c) => {
+        const [{ n }] = await q(`select coalesce(max(substring(ref from 3)::int), 1000) + 1 n from patient`, [], c);
+        const p = await one(
+          `insert into patient (ref, name_enc, birth_year, site_id, pharmacy_id, doctor_id, last_control_at, activation_code_hash, activation_expires_at)
+           values ($1,$2,$3,$4,$5,$6, now(), $7, now() + interval '14 days') returning id, ref`,
+          [`P-${n}`, encrypt(b.name), b.birthYear, b.siteId, b.pharmacyId, b.doctorId, sha256(normCode(code))], c);
+        await c.query('insert into medication (patient_id, name, dose_schema, tablets_per_day, tablets_on_hand) values ($1,$2,$3,$4,$5)', [p.id, b.medication, b.doseSchema, tpd, b.tabletsOnHand]);
+        await audit(c, actorOf(req), 'patient.created', 'patient', p.ref, {}, req.ip);
+        return { id: p.id, ref: p.ref, activationCode: code };
+      });
+    });
+
+    r.post('/api/staff/patients/:id/activation-code', { preHandler: allow('ADMIN', 'MPA') }, async (req) => {
+      const { id } = req.params as { id: string };
+      const code = newActivationCode();
+      return tx(async (c) => {
+        const p = await one(`update patient set activation_code_hash = $2, activation_expires_at = now() + interval '14 days', activation_attempts = 0 where id = $1 returning ref`, [id, sha256(normCode(code))], c);
+        if (!p) throw new HttpError(404, 'Nicht gefunden');
+        await audit(c, actorOf(req), 'patient.activation_code_issued', 'patient', p.ref, {}, req.ip);
+        return { activationCode: code };
+      });
+    });
+
+    r.post('/api/staff/patients/:id/revoke-devices', { preHandler: allow('ADMIN', 'MPA') }, async (req) => {
+      const { id } = req.params as { id: string };
+      return tx(async (c) => {
+        const p = await one('select ref from patient where id = $1', [id], c);
+        if (!p) throw new HttpError(404, 'Nicht gefunden');
+        await c.query('update patient_device set revoked_at = now() where patient_id = $1 and revoked_at is null', [id]);
+        await audit(c, actorOf(req), 'patient.devices_revoked', 'patient', p.ref, {}, req.ip);
+        return { ok: true };
+      });
+    });
+
+    r.get('/api/staff/users', { preHandler: allow('ADMIN') }, async () =>
+      q(`select u.id, u.email, u.display_name, u.role, u.totp_enabled, u.locked_until, u.active, s.name site,
+                (select max(last_seen_at) from staff_session x where x.user_id = u.id and x.stage = 'FULL') last_seen
+           from staff_user u left join site s on s.id = u.site_id order by u.role, u.display_name`));
+
+    r.post('/api/staff/users/:id/reset-mfa', { preHandler: allow('ADMIN') }, async (req) => {
+      const { id } = req.params as { id: string };
+      return tx(async (c) => {
+        await c.query('update staff_user set totp_enabled = false, totp_secret_enc = null where id = $1', [id]);
+        await c.query('update staff_session set revoked_at = now() where user_id = $1 and revoked_at is null', [id]);
+        await audit(c, actorOf(req), 'user.mfa_reset', 'staff_user', id, {}, req.ip);
+        return { ok: true };
+      });
+    });
+  });
+}
+
+export const hashPassword = (pw: string) => argonHash(pw, { algorithm: 2, memoryCost: 19456, timeCost: 2, parallelism: 1 });
+void encJson;

@@ -1,0 +1,227 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
+import { z } from 'zod';
+import { config } from '../config.js';
+import { one, q, tx } from '../db.js';
+import { decrypt, encJson, encrypt, newToken, sha256 } from '../crypto.js';
+import { audit, type Actor } from '../audit.js';
+import { HttpError, parse } from '../http.js';
+import { requirePatient } from '../patientAuth.js';
+import { CHECKIN, CONTROL_INTERVAL_DAYS, DAY, EARLY_ORDER_DAYS, OPEN_STATUSES, REMIND_AT_DAYS, controlDue, orderNo, supplyDays, tabletsLeft } from '../domain.js';
+import { normCode } from './staff.js';
+
+const pinSchema = z.string().regex(/^\d{6}$/, 'PIN muss 6 Ziffern haben');
+const weakPins = new Set(['000000', '111111', '123456', '654321', '121212', '112233']);
+
+async function actorOf(req: FastifyRequest): Promise<Actor> {
+  return { type: 'PATIENT', id: req.patient!.patient_id, label: `Patient ${req.patient!.ref}` };
+}
+
+async function newSession(c: any, deviceId: string) {
+  const token = newToken();
+  await c.query(`insert into patient_session (device_id, token_hash, expires_at) values ($1, $2, now() + interval '12 hours')`, [deviceId, sha256(token)]);
+  await c.query('update patient_device set last_seen_at = now(), failed_pins = 0 where id = $1', [deviceId]);
+  return token;
+}
+
+export async function patientRoutes(app: FastifyInstance) {
+  // Aktivierung: Code von der Praxis + Jahrgang. Danach ist das Gerät gebunden und mit PIN geschützt.
+  app.post('/api/patient/activate', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req) => {
+    const b = parse(z.object({ code: z.string().min(8).max(20), birthYear: z.number().int(), deviceName: z.string().trim().min(1).max(60), pin: pinSchema }), req.body);
+    if (weakPins.has(b.pin)) throw new HttpError(400, 'Diese PIN ist zu einfach. Bitte eine andere wählen.', 'WEAK_PIN');
+    return tx(async (c) => {
+      const p = await one('select * from patient where activation_code_hash = $1 for update', [sha256(normCode(b.code))], c);
+      if (!p || !p.activation_expires_at || new Date(p.activation_expires_at) < new Date()) {
+        await audit(c, { type: 'SYSTEM', label: 'App-Aktivierung' }, 'patient.activation_failed', null, null, {}, req.ip);
+        throw new HttpError(401, 'Code ungültig oder abgelaufen', 'BAD_CODE');
+      }
+      if (p.birth_year !== b.birthYear) {
+        const r = await one(`update patient set activation_attempts = activation_attempts + 1,
+             activation_expires_at = case when activation_attempts + 1 >= 5 then null else activation_expires_at end where id = $1 returning activation_expires_at`, [p.id], c);
+        await audit(c, { type: 'SYSTEM', label: 'App-Aktivierung' }, 'patient.activation_failed', 'patient', p.ref, { reason: 'birth_year' }, req.ip);
+        throw new HttpError(401, r.activation_expires_at ? 'Angaben stimmen nicht' : 'Zu viele Versuche. Bitte neuen Code in der Praxis verlangen.', 'BAD_CODE');
+      }
+      const secret = newToken();
+      const d = await one(
+        `insert into patient_device (patient_id, name, secret_hash, pin_hash) values ($1,$2,$3,$4) returning id`,
+        [p.id, b.deviceName, sha256(secret), await argonHash(b.pin, { algorithm: 2 })], c);
+      // Der Code gilt nur einmal.
+      await c.query('update patient set activation_code_hash = null, activation_expires_at = null, activation_attempts = 0, activated_at = coalesce(activated_at, now()) where id = $1', [p.id]);
+      const token = await newSession(c, d.id);
+      await audit(c, { type: 'PATIENT', id: p.id, label: `Patient ${p.ref}` }, 'patient.device_activated', 'patient_device', d.id, { device: b.deviceName }, req.ip);
+      return { deviceId: d.id, deviceSecret: secret, token };
+    });
+  });
+
+  // Entsperren: Geräte-Geheimnis (sicher auf dem Gerät gespeichert) + PIN. 5 Fehlversuche sperren das Gerät.
+  app.post('/api/patient/unlock', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
+    const b = parse(z.object({ deviceId: z.string().uuid(), deviceSecret: z.string().min(20).max(100), pin: pinSchema }), req.body);
+    return tx(async (c) => {
+      const d = await one('select d.*, p.ref from patient_device d join patient p on p.id = d.patient_id where d.id = $1 for update of d', [b.deviceId], c);
+      if (!d || d.revoked_at || d.secret_hash !== sha256(b.deviceSecret)) throw new HttpError(401, 'Dieses Gerät ist nicht mehr angemeldet', 'DEVICE_REVOKED');
+      if (!(await argonVerify(d.pin_hash, b.pin))) {
+        const r = await one('update patient_device set failed_pins = failed_pins + 1, revoked_at = case when failed_pins + 1 >= $2 then now() end where id = $1 returning failed_pins, revoked_at', [d.id, config.maxPinFailures], c);
+        await audit(c, { type: 'PATIENT', id: d.patient_id, label: `Patient ${d.ref}` }, r.revoked_at ? 'patient.device_locked' : 'patient.pin_failed', 'patient_device', d.id, {}, req.ip);
+        if (r.revoked_at) throw new HttpError(401, 'Zu viele falsche Versuche. Das Gerät wurde abgemeldet. Bitte in der Praxis einen neuen Code verlangen.', 'DEVICE_REVOKED');
+        throw new HttpError(401, `PIN falsch. Noch ${config.maxPinFailures - r.failed_pins} Versuche.`, 'BAD_PIN');
+      }
+      const token = await newSession(c, d.id);
+      return { token };
+    });
+  });
+
+  app.register(async (r) => {
+    r.addHook('preHandler', requirePatient);
+
+    r.get('/api/patient/home', async (req) => {
+      const pid = req.patient!.patient_id;
+      const p = await one(
+        `select p.*, ph.name pharmacy, d.display_name doctor, m.id med_id, m.name med, m.dose_schema, m.tablets_per_day, m.tablets_on_hand, m.counted_at
+           from patient p join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = p.doctor_id join medication m on m.patient_id = p.id
+          where p.id = $1`, [pid]);
+      const o = await one('select * from rx_order where patient_id = $1 order by created_at desc limit 1', [pid]);
+      const appt = await one('select starts_at, minutes, kind from appointment_slot where patient_id = $1 and starts_at > now() order by starts_at limit 1', [pid]);
+      const [msgs] = await q('select count(*)::int n, count(*) filter (where not from_patient and read_at is null)::int unread from message where patient_id = $1', [pid]);
+      const rem = await one('select remind_at from reminder where patient_id = $1 and not done and remind_at > now() order by remind_at limit 1', [pid]);
+      const days = supplyDays(p);
+      const fullName = decrypt(p.name_enc);
+      return {
+        firstName: fullName.split(' ')[0],
+        medication: { name: p.med, dose: p.dose_schema, tabletsPerDay: p.tablets_per_day, tabletsLeft: tabletsLeft(p) },
+        supplyDays: days, supplyUntil: new Date(Date.now() + days * DAY).toISOString(), remindAtDays: REMIND_AT_DAYS,
+        pharmacy: p.pharmacy, doctor: p.doctor,
+        streakDays: Math.floor((Date.now() - new Date(p.supply_ok_since).getTime()) / DAY),
+        controlDueBy: p.last_control_at ? new Date(new Date(p.last_control_at).getTime() + CONTROL_INTERVAL_DAYS * DAY).toISOString() : null,
+        controlDue: controlDue(p.last_control_at),
+        nextAppointment: appt ? { at: appt.starts_at, minutes: appt.minutes, kind: appt.kind } : null,
+        order: o ? { id: o.id, no: orderNo(o.no), status: o.status, months: o.approved_months ?? o.months, createdAt: o.created_at, updatedAt: o.updated_at } : null,
+        messages: msgs.n, unreadMessages: msgs.unread,
+        reminder: rem?.remind_at ?? null,
+      };
+    });
+
+    r.post('/api/patient/supply', async (req) => {
+      const b = parse(z.object({ tabletsLeft: z.number().int().min(0).max(1000) }), req.body);
+      return tx(async (c) => {
+        await c.query('update medication set tablets_on_hand = $2, counted_at = now() where patient_id = $1', [req.patient!.patient_id, b.tabletsLeft]);
+        await audit(c, await actorOf(req), 'supply.corrected', 'patient', req.patient!.ref, { tabletsLeft: b.tabletsLeft }, req.ip);
+        return { ok: true };
+      });
+    });
+
+    r.post('/api/patient/orders', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
+      const b = parse(z.object({
+        Wirkung: z.enum(CHECKIN.Wirkung), Nebenwirkungen: z.enum(CHECKIN.Nebenwirkungen), Schlaf: z.enum(CHECKIN.Schlaf),
+        months: z.union([z.literal(1), z.literal(3)]),
+      }), req.body);
+      const pid = req.patient!.patient_id;
+      return tx(async (c) => {
+        const open = await one(`select id from rx_order where patient_id = $1 and status = any($2::order_status[])`, [pid, OPEN_STATUSES], c);
+        if (open) throw new HttpError(409, 'Es läuft schon eine Bestellung', 'OPEN_ORDER');
+        const m = await one('select * from medication where patient_id = $1', [pid], c);
+        const days = supplyDays(m);
+        const flags: string[] = [];
+        if (days > EARLY_ORDER_DAYS) flags.push('FRUEH');
+        const [{ n }] = await q(`select count(*)::int n from rx_order where patient_id = $1 and created_at > now() - interval '20 days'`, [pid], c);
+        if (n > 0) flags.push('KURZ_NACH_LETZTER');
+        const o = await one(
+          `insert into rx_order (patient_id, medication_id, medication_name, dose_schema, months, checkin_enc, flags, supply_days_at_order)
+           values ($1,$2,$3,$4,$5,$6,$7,$8) returning id, no`,
+          [pid, m.id, m.name, m.dose_schema, b.months, encJson({ Wirkung: b.Wirkung, Nebenwirkungen: b.Nebenwirkungen, Schlaf: b.Schlaf }), JSON.stringify(flags), days], c);
+        await c.query(`update reminder set done = true where patient_id = $1 and kind = 'ORDER'`, [pid]);
+        await audit(c, await actorOf(req), 'order.submitted', 'rx_order', orderNo(o.no), { months: b.months, flags }, req.ip);
+        return { id: o.id, no: orderNo(o.no) };
+      });
+    });
+
+    r.post('/api/patient/orders/current/pickup', async (req) => {
+      const pid = req.patient!.patient_id;
+      return tx(async (c) => {
+        const o = await one(`select o.*, m.tablets_per_day, m.tablets_on_hand, m.counted_at from rx_order o join medication m on m.id = o.medication_id where o.patient_id = $1 and o.status = 'BEREIT' for update of o`, [pid], c);
+        if (!o) throw new HttpError(409, 'Nichts zum Abholen');
+        const left = tabletsLeft(o);
+        const added = Math.ceil(o.approved_months * 30 * o.tablets_per_day);
+        await c.query(`update rx_order set status = 'ABGEHOLT', picked_up_at = now(), updated_at = now() where id = $1`, [o.id]);
+        await c.query('update medication set tablets_on_hand = $2, counted_at = now() where id = $1', [o.medication_id, left + added]);
+        if (left === 0) await c.query('update patient set supply_ok_since = now() where id = $1', [pid]);
+        await audit(c, await actorOf(req), 'rx.picked_up', 'rx_order', orderNo(o.no), {}, req.ip);
+        return { ok: true };
+      });
+    });
+
+    r.post('/api/patient/reminders', async (req) => {
+      const b = parse(z.object({ preset: z.enum(['today18', 'tomorrow08']) }), req.body);
+      // Schweizer Zeit; im MVP fest UTC+1 (Winterzeit).
+      const now = new Date();
+      const local = new Date(now.getTime() + 3600_000);
+      const at = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + (b.preset === 'tomorrow08' ? 1 : 0), b.preset === 'today18' ? 17 : 7, 0));
+      if (at < now) at.setUTCDate(at.getUTCDate() + 1);
+      return tx(async (c) => {
+        await c.query(`update reminder set done = true where patient_id = $1 and kind = 'ORDER' and not done`, [req.patient!.patient_id]);
+        await c.query(`insert into reminder (patient_id, remind_at, kind) values ($1, $2, 'ORDER')`, [req.patient!.patient_id, at]);
+        return { remindAt: at.toISOString() };
+      });
+    });
+
+    r.get('/api/patient/slots', async (req) => {
+      const rows = await q(
+        `select a.id, a.starts_at, a.minutes, a.kind, a.patient_id = $1 as mine from appointment_slot a join patient p on p.doctor_id = a.doctor_id
+          where p.id = $1 and a.starts_at > now() + interval '2 hours' and (a.patient_id is null or a.patient_id = $1)
+          order by a.starts_at limit 6`, [req.patient!.patient_id]);
+      return rows.map((s) => ({ id: s.id, at: s.starts_at, minutes: s.minutes, kind: s.kind, mine: !!s.mine }));
+    });
+
+    r.post('/api/patient/slots/:id/book', async (req) => {
+      const { id } = req.params as { id: string };
+      const pid = req.patient!.patient_id;
+      return tx(async (c) => {
+        const s = await one(
+          `select a.* from appointment_slot a join patient p on p.doctor_id = a.doctor_id where a.id = $1 and p.id = $2 and a.patient_id is null and a.starts_at > now() for update of a`, [id, pid], c);
+        if (!s) throw new HttpError(409, 'Dieser Termin ist leider schon weg', 'TAKEN');
+        // Ein Termin pro Patient: alten freigeben.
+        await c.query('update appointment_slot set patient_id = null, booked_at = null where patient_id = $1 and starts_at > now()', [pid]);
+        await c.query('update appointment_slot set patient_id = $2, booked_at = now() where id = $1', [id, pid]);
+        // Wartet eine Bestellung auf eine Kontrolle, kommt sie zurück zur Ärztin, mit Hinweis auf den Termin.
+        const o = await one(`select id, no, flags from rx_order where patient_id = $1 and status = 'KONTROLLE'`, [pid], c);
+        if (o) {
+          const flags = Array.from(new Set([...(o.flags as string[]), 'TERMIN_GEBUCHT']));
+          await c.query(`update rx_order set status = 'EINGEGANGEN', flags = $2, updated_at = now() where id = $1`, [o.id, JSON.stringify(flags)]);
+        }
+        await audit(c, await actorOf(req), 'appointment.booked', 'appointment_slot', id, { at: s.starts_at, order: o ? orderNo(o.no) : null }, req.ip);
+        return { ok: true, orderReturned: !!o };
+      });
+    });
+
+    r.get('/api/patient/messages', async (req) => {
+      const pid = req.patient!.patient_id;
+      const rows = await q('select * from message where patient_id = $1 order by created_at desc limit 100', [pid]);
+      await q('update message set read_at = now() where patient_id = $1 and not from_patient and read_at is null', [pid]);
+      return rows.map((m) => ({ id: m.id, fromPatient: m.from_patient, body: decrypt(m.body_enc), at: m.created_at }));
+    });
+
+    r.post('/api/patient/messages', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
+      const b = parse(z.object({ body: z.string().trim().min(1).max(2000) }), req.body);
+      return tx(async (c) => {
+        await c.query('insert into message (patient_id, from_patient, body_enc) values ($1, true, $2)', [req.patient!.patient_id, encrypt(b.body)]);
+        await audit(c, await actorOf(req), 'message.sent', 'patient', req.patient!.ref, {}, req.ip);
+        return { ok: true };
+      });
+    });
+
+    r.get('/api/patient/devices', async (req) =>
+      (await q('select id, name, created_at, last_seen_at from patient_device where patient_id = $1 and revoked_at is null order by created_at', [req.patient!.patient_id]))
+        .map((d) => ({ ...d, current: d.id === req.patient!.device_id })));
+
+    r.post('/api/patient/devices/logout-all', async (req) =>
+      tx(async (c) => {
+        await c.query('update patient_device set revoked_at = now() where patient_id = $1 and revoked_at is null', [req.patient!.patient_id]);
+        await audit(c, await actorOf(req), 'patient.devices_revoked', 'patient', req.patient!.ref, { by: 'patient' }, req.ip);
+        return { ok: true };
+      }));
+
+    r.post('/api/patient/logout', async (req) => {
+      await q('update patient_session set revoked_at = now() where device_id = $1 and revoked_at is null', [req.patient!.device_id]);
+      return { ok: true };
+    });
+  });
+}

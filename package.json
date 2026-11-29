@@ -1,0 +1,13 @@
+{
+  "name": "adhs-rezept",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Demo/MVP: Nachbestellung von ADHS-Medikamenten – Patienten-App, Praxis-Cockpit, API. Nur Beispieldaten.",
+  "workspaces": ["api", "cockpit"],
+  "scripts": {
+    "dev:api": "npm run dev -w api",
+    "dev:cockpit": "npm run dev -w cockpit",
+    "build": "npm run build -w api && npm run build -w cockpit",
+    "test": "npm test -w api"
+  }
+}
