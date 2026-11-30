@@ -8,6 +8,7 @@ COPY package.json package-lock.json ./
 COPY api/package.json api/
 COPY cockpit/package.json cockpit/
 RUN npm ci --no-audit --no-fund
+COPY contract contract
 COPY api api
 COPY cockpit cockpit
 RUN npm run build -w api && npm run build -w cockpit
@@ -18,6 +19,7 @@ WORKDIR /src/app
 COPY app/package.json app/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY app ./
+COPY contract /src/contract
 RUN EXPO_OFFLINE=1 CI=1 npx expo export --platform web --output-dir dist
 
 # --- Laufzeit-Image ---
