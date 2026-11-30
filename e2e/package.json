@@ -8,7 +8,7 @@
     "docs:screenshots": "PW_CHANNEL=chrome playwright test --config playwright.docs.config.ts"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.10.2",
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "1.58.0",
     "@types/node": "^22.10.0"
   }
