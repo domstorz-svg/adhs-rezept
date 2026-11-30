@@ -10,6 +10,6 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.10.2",
     "@playwright/test": "1.58.0",
-    "@types/node": "^22.10.0"
+    "@types/node": "^26.6.11"
   }
 }
