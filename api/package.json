@@ -8,7 +8,10 @@
     "start": "node dist/server.js",
     "migrate": "tsx src/migrate.ts",
     "seed": "tsx src/seed.ts",
-    "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts"
+    "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts",
+    "keys:rotate": "tsx src/rekey.ts",
+    "keys:new": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
+    "test:coverage": "node --import tsx --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-exclude='src/seed.ts' --test-coverage-exclude='src/rekey.ts' --test-coverage-exclude='src/checkRestore.ts' --test-coverage-exclude='src/bootstrap.ts' --test-coverage-lines=95 --test-coverage-branches=88 --test-coverage-functions=93 test/*.test.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
@@ -26,6 +29,7 @@
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "@types/qrcode": "^1.5.6",
+    "fast-check": "^4.11.0",
     "tsx": "^4.23.15",
     "typescript": "5.9"
   }

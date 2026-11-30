@@ -133,14 +133,14 @@ export function Unlock({ device, onDone, onReset }: { device: Device; onDone: (t
       if (ae.code === 'DEVICE_REVOKED') { setRevoked(true); await forgetDevice(); }
     } finally { setBusy(false); }
   };
-  useEffect(() => { if (pin.length === 6) tryPin(pin); }, [pin]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (pin.length === 6) tryPin(pin); }, [pin]);
   useEffect(() => {
     if (Platform.OS === 'web') return;
     (async () => {
       if ((await getItem('bio_on')) !== '1') return;
       try { const p = await getBioPin(); if (p) tryPin(p); } catch { /* abgebrochen: PIN-Eingabe */ }
     })();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   if (revoked) return (
     <View style={[o.wrap, { justifyContent: 'center', gap: 18 }]}>

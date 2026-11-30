@@ -1,0 +1,43 @@
+# Native App auf echtem Gerät oder Simulator: aktivieren, PIN, in vier Fragen nachbestellen.
+# Voraussetzung: Testumgebung mit frischem Aktivierungscode (Cockpit → Verwaltung) und dessen Jahrgang.
+# Start: maestro test -e CODE=ABCD-EFGH -e JAHRGANG=1991 app/.maestro/aktivieren-und-bestellen.yaml
+appId: ch.demo.rezeptbegleiter
+---
+- launchApp:
+    clearState: true
+- tapOn: "Los geht's"
+- tapOn: "XXXX-XXXX"
+- inputText: ${CODE}
+- tapOn: "Weiter"
+- tapOn: "1990"
+- inputText: ${JAHRGANG}
+- tapOn: "Weiter"
+- assertVisible: "PIN"
+# PIN zweimal über die Zifferntasten
+- tapOn: "4"
+- tapOn: "8"
+- tapOn: "2"
+- tapOn: "9"
+- tapOn: "1"
+- tapOn: "3"
+- tapOn: "4"
+- tapOn: "8"
+- tapOn: "2"
+- tapOn: "9"
+- tapOn: "1"
+- tapOn: "3"
+- assertVisible: "Soll die App dein Rezept.*"
+- tapOn: "Lieber selbst bestellen"
+- assertVisible: "Dein Vorrat reicht bis.*"
+- tapOn: "Nachbestellen"
+- assertVisible: "Frage 1 von 4"
+- tapOn: "gut"
+- assertVisible: "Frage 2 von 4"
+- tapOn: "keine"
+- tapOn: "gut"
+- tapOn: "1 Monat"
+- assertVisible: "Fast fertig"
+- tapOn: "Senden"
+- assertVisible: "Du musst jetzt nichts mehr tun."
+- tapOn: "Zur Übersicht"
+- assertVisible: "Praxis ist dran"

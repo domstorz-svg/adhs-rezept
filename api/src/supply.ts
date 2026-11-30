@@ -76,7 +76,7 @@ export function supply(m: MedInput, now: Date | number = Date.now()): Supply {
   let todayPendingCovered = false;
   const [ty, tm, td] = zurichDate(nowT);
   const today = dayIndex(ty, tm, td);
-  let [cy, cm, cd] = zurichDate(countedT);
+  const [cy, cm, cd] = zurichDate(countedT);
   let idx = dayIndex(cy, cm, cd);
   let emptyIdx: number | null = null;
 

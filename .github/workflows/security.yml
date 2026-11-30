@@ -1,0 +1,66 @@
+name: Sicherheit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 4 * * 1' # montags: neu bekannte Lücken auch ohne Code-Änderung finden
+
+permissions:
+  contents: read
+
+jobs:
+  codeql:
+    name: CodeQL (Code-Analyse)
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v3
+
+  audit:
+    name: Pakete mit bekannten Lücken
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Nur Laufzeit-Pakete, ab Schwere «hoch». Mittlere Funde stehen im Log und kommen über Dependabot.
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm audit --omit=dev --audit-level=high
+        working-directory: app
+
+  secrets:
+    name: Geheimnisse im Repo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  image:
+    name: Container-Image prüfen
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t adhs-rezept:scan .
+      # Grype (Anchore): bekannte Lücken im Image, nur solche mit verfügbarem Fix, ab Schwere «hoch».
+      - uses: anchore/scan-action@v7
+        with:
+          image: adhs-rezept:scan
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table

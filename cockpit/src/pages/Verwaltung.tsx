@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { api, ApiError, fmtDate, fmtDT, post } from '../api';
 import { useEscape, useLoad, type Ctx } from '../App';
+import type { PatientRow as P } from '../../../contract';
 
-type P = { id: string; ref: string; name: string; birthYear: number; site: string; pharmacy: string; doctor: string; medication: string; devices: number; activatedAt: string | null; codePending: boolean };
 type Meta = { sites: { id: string; name: string }[]; pharmacies: { id: string; name: string; city: string }[]; doctors: { id: string; display_name: string }[] };
 type U = { id: string; email: string; display_name: string; role: string; totp_enabled: boolean; locked_until: string | null; site: string | null; last_seen: string | null };
 

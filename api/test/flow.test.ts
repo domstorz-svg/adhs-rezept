@@ -6,6 +6,7 @@ import { buildApp } from '../src/server.js';
 import { seed, DEMO_PASSWORD, DEMO_CODES } from '../src/seed.js';
 import { pool, one } from '../src/db.js';
 import { decrypt, totpNow } from '../src/crypto.js';
+import { ctx } from '../src/fields.js';
 
 let app: Awaited<ReturnType<typeof buildApp>>;
 before(async () => { await seed(); app = await buildApp(); });
@@ -18,7 +19,7 @@ async function staffLogin(email: string) {
   let r = await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email, password: DEMO_PASSWORD } });
   assert.equal(r.statusCode, 200, r.body);
   assert.equal(r.json().next, 'MFA_SETUP');
-  let cookie = cookieOf(r);
+  const cookie = cookieOf(r);
   r = await app.inject({ method: 'POST', url: '/api/staff/auth/mfa/setup', headers: { cookie , ...H } });
   const { secret } = r.json();
   r = await app.inject({ method: 'POST', url: '/api/staff/auth/mfa/verify', headers: { cookie , ...H }, payload: { code: '000000' } });
@@ -62,9 +63,9 @@ test('ganzer Ablauf', async () => {
   assert.equal(r.statusCode, 400);
 
   // Check-in liegt verschlüsselt in der DB
-  const raw = await one('select checkin_enc from rx_order where id = $1', [orderId]);
-  assert.ok(raw.checkin_enc.startsWith('v1.') && !raw.checkin_enc.includes('gut'));
-  assert.equal(JSON.parse(decrypt(raw.checkin_enc)).Wirkung, 'gut');
+  const raw = await one('select checkin_enc, patient_id from rx_order where id = $1', [orderId]);
+  assert.ok(raw.checkin_enc.startsWith('v2.') && !raw.checkin_enc.includes('gut'));
+  assert.equal(JSON.parse(decrypt(raw.checkin_enc, ctx.checkin(raw.patient_id))).Wirkung, 'gut');
 
   const mpa = await staffLogin('brunner@demo.example');
   const arzt = await staffLogin('keller@demo.example');

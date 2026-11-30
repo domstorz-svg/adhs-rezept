@@ -1,0 +1,103 @@
+# Betrieb mit echten Daten auf einem Server in der Schweiz (z. B. Infomaniak Public Cloud, Exoscale ch-gva-2).
+# Anleitung: docs/BETRIEB.md. Start: docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d
+# Gleiche Datei für die Testumgebung (staging) mit eigener .env, eigener Domain, eigenen Schlüsseln.
+name: adhs
+
+x-app: &app
+  image: ${IMAGE:-ghcr.io/domstorz-svg/adhs-rezept:latest}
+  restart: unless-stopped
+  depends_on:
+    db:
+      condition: service_healthy
+  environment: &env
+    NODE_ENV: production
+    DATABASE_URL: postgres://adhs:${POSTGRES_PASSWORD:?}@db:5432/adhs
+    DATA_KEYS_FILE: /run/secrets/data_keys
+    DATA_KEY_ACTIVE: ${DATA_KEY_ACTIVE:-}
+    DEMO_MODE: "false"
+    DEMO_SEED: never
+    SECURE_COOKIES: "true"
+    # Nur dem eigenen Proxy vertrauen (feste Adresse im Netz «edge»).
+    TRUST_PROXY: 172.30.0.10
+    PUSH_PROVIDER: ${PUSH_PROVIDER:-log}
+    EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+    LOG_LEVEL: info
+  secrets: [data_keys]
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "10" }
+
+services:
+  proxy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?}
+      ACME_EMAIL: ${ACME_EMAIL:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    networks:
+      edge: { ipv4_address: 172.30.0.10 }
+    depends_on: [web]
+
+  web:
+    <<: *app
+    environment:
+      <<: *env
+      ROLE: web
+    networks: [edge, internal]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+
+  # Hintergrund-Takt (Autopilot, Erinnerungen, Verfall) als eigener Prozess, ohne Port.
+  worker:
+    <<: *app
+    environment:
+      <<: *env
+      ROLE: worker
+    networks: [internal]
+    healthcheck:
+      disable: true
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: adhs
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: adhs
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --data-checksums
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U adhs -d adhs"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    shm_size: 256mb
+
+networks:
+  edge:
+    ipam:
+      config: [{ subnet: 172.30.0.0/24 }]
+  # Datenbank nur intern, ohne Weg nach aussen.
+  internal:
+    internal: true
+
+volumes:
+  dbdata:
+  caddy_data:
+
+secrets:
+  data_keys:
+    file: ${DATA_KEYS_PATH:-./secrets/data_keys}

@@ -85,7 +85,7 @@ describe('Über die API', () => {
     assert.equal(r.statusCode, 200, r.body);
     const ev = await one(`select overridden, reason_enc, ruleset_version, rule_version from warning_event where order_id = $1 and rule_id = 'kontrolle-ueber-12-monate'`, [jonas.id]);
     assert.equal(ev.overridden, true);
-    assert.ok(ev.reason_enc.startsWith('v1.') && !ev.reason_enc.includes('Bericht'));
+    assert.ok(ev.reason_enc.startsWith('v2.') && !ev.reason_enc.includes('Bericht'));
     assert.equal(ev.ruleset_version, RULESET_VERSION);
     const a = await one(`select details from audit_log where action = 'order.approved' order by id desc limit 1`);
     assert.deepEqual(a.details.overridden, ['kontrolle-ueber-12-monate']);

@@ -1,7 +1,7 @@
 import { api, ApiError, fmtDate, fmtDT, post } from '../api';
 import { useLoad, type Ctx } from '../App';
+import type { RecallRow as P } from '../../../contract';
 
-type P = { id: string; ref: string; name: string; site: string; doctor: string; lastControlAt: string | null; due: boolean; nextAppointment: string | null; canMarkDone: boolean };
 
 export function Kontrollen({ ctx }: { ctx: Ctx }) {
   const { data, error, reload } = useLoad<P[]>(() => api('/recall'), [], 30_000);

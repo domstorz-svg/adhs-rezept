@@ -24,7 +24,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://adhs:adhs_dev@db:5432/adhs
-      # NUR für die lokale Demo. Für jedes Hosting einen eigenen Schlüssel setzen: openssl rand -base64 32
+      # NUR für die lokale Demo (gilt als Schlüssel «k1»). Für jedes Hosting DATA_KEYS oder DATA_KEYS_FILE setzen, siehe docs/SCHLUESSEL.md
       DATA_KEY: ${DATA_KEY:-BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=}
       DEMO_MODE: "true"
       DEMO_SEED: if-empty

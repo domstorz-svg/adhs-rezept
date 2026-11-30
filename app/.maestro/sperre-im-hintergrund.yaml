@@ -1,0 +1,20 @@
+# Nach einer Minute im Hintergrund verlangt die App wieder die PIN (Gerät bereits aktiviert, PIN 482913).
+appId: ch.demo.rezeptbegleiter
+---
+- launchApp
+- runFlow:
+    when:
+      visible: "App entsperren"
+    commands:
+      - tapOn: "4"
+      - tapOn: "8"
+      - tapOn: "2"
+      - tapOn: "9"
+      - tapOn: "1"
+      - tapOn: "3"
+- assertVisible: "Dein Vorrat reicht bis.*|Praxis ist dran"
+- pressKey: Home
+- waitForAnimationToEnd:
+    timeout: 65000
+- launchApp
+- assertVisible: "App entsperren"

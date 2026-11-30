@@ -188,7 +188,6 @@ export function useLoad<T>(fn: (background: boolean) => Promise<T>, deps: unknow
   const [error, setError] = useState<string | null>(null);
   const load = useCallback((background: boolean) => {
     (background ? inBackground(() => fn(true)) : fn(false)).then((d) => { setData(d); setError(null); }).catch((e: ApiError) => setError(e.message));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   const reload = useCallback(() => load(false), [load]);
   useEffect(() => {

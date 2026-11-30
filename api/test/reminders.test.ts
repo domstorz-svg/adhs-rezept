@@ -117,8 +117,8 @@ describe('Leiter', () => {
   test('Bestellung beendet die Leiter sofort', async () => {
     await setSupply(10, at(MO, '06:00'));
     await tx((c) => planFor(c, pid, at(MO, '06:00')));
-    const m = await one('select id, name, dose_schema from medication where patient_id = $1', [pid]);
-    const o = await one(`insert into rx_order (patient_id, medication_id, medication_name, dose_schema, months, status, checkin_enc, supply_days_at_order)
+    const m = await one('select id, name_enc name, dose_schema from medication where patient_id = $1', [pid]);
+    const o = await one(`insert into rx_order (patient_id, medication_id, medication_name_enc, dose_schema, months, status, checkin_enc, supply_days_at_order)
       values ($1,$2,$3,$4,1,'VORBEREITET','v1.x',10) returning id`, [pid, m.id, m.name, m.dose_schema]);
     // Ein Entwurf (Autopilot) ist noch keine Bestellung: Leiter läuft weiter.
     assert.equal(await sendDue(at(MO, '07:31'), fake), 1);

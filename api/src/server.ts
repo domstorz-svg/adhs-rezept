@@ -7,6 +7,8 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { config } from './config.js';
 import { HttpError } from './http.js';
+import { pool } from './db.js';
+import { jobHealth } from './jobs.js';
 import { staffRoutes } from './routes/staff.js';
 import { patientRoutes } from './routes/patient.js';
 
@@ -98,7 +100,21 @@ export async function buildApp() {
     return reply.status(500).send({ error: 'Interner Fehler' });
   });
 
+  // Überwachung: /api/health = Prozess lebt; /ready = Datenbank erreichbar; /jobs = Hintergrund-Takt läuft. Ohne Personendaten.
   app.get('/api/health', async () => ({ ok: true, demo: config.demoMode }));
+  app.get('/api/health/ready', async (_req, reply) => {
+    try {
+      await pool.query('select 1');
+      return { ok: true };
+    } catch {
+      return reply.status(503).send({ ok: false, db: false });
+    }
+  });
+  app.get('/api/health/jobs', async (_req, reply) => {
+    const h = await jobHealth().catch(() => null);
+    if (!h) return reply.status(503).send({ ok: false, db: false });
+    return reply.status(h.ok ? 200 : 503).send(h);
+  });
   await app.register(staffRoutes);
   await app.register(patientRoutes);
 

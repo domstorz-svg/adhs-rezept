@@ -1,5 +1,7 @@
 // Setzt die Datenbank auf die Demo-Daten zurück. Alle Personen sind erfunden.
+import { randomUUID } from 'node:crypto';
 import { pool, q, tx } from './db.js';
+import { ctx } from './fields.js';
 import { migrate } from './migrate.js';
 import { config } from './config.js';
 import { encJson, encrypt, sha256 } from './crypto.js';
@@ -44,21 +46,23 @@ export async function seed() {
     let ref = 1000;
     const patient = async (o: { name: string; born: number; site: string; pharmacy: string; doctor: string; med: string; dose: string; supply: number; control: number; streak: number; code?: string; pauses?: number[]; countedDaysAgo?: number; before?: number }) => {
       const tpd = o.dose.split('-').reduce((s, x) => s + Number(x), 0);
+      const id = randomUUID();
       const p = (await q(
-        `insert into patient (ref, name_enc, birth_year, site_id, pharmacy_id, doctor_id, last_control_at, supply_ok_since, activation_code_hash, activation_expires_at, covered_days_before)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
-        [`P-${++ref}`, encrypt(o.name), o.born, o.site, o.pharmacy, o.doctor, ago(o.control), ago(o.streak), o.code ? sha256(normCode(o.code)) : null, o.code ? new Date(Date.now() + 60 * DAY) : null, o.before ?? 0], c))[0].id;
+        `insert into patient (id, ref, name_enc, birth_year_enc, site_id, pharmacy_id, doctor_id, last_control_at, supply_ok_since, activation_code_hash, activation_expires_at, covered_days_before)
+         values ($12,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
+        [`P-${++ref}`, encrypt(o.name, ctx.patientName(id)), encrypt(String(o.born), ctx.birthYear(id)), o.site, o.pharmacy, o.doctor, ago(o.control), ago(o.streak), o.code ? sha256(normCode(o.code)) : null, o.code ? new Date(Date.now() + 60 * DAY) : null, o.before ?? 0, id], c))[0].id;
       // Zuletzt gezählt vor countedDaysAgo Tagen: Bestand so, dass heute «supply» Tage übrig sind.
       const ago_ = o.countedDaysAgo ?? 0;
-      const m = (await q('insert into medication (patient_id, name, dose_schema, tablets_per_day, tablets_on_hand, pause_weekdays, counted_at) values ($1,$2,$3,$4,$5,$6,$7) returning id', [p, o.med, o.dose, tpd, (o.supply + ago_) * tpd, o.pauses ?? [], ago(ago_)], c))[0].id;
-      return { p, m, med: o.med, dose: o.dose };
+      const medEnc = encrypt(o.med, ctx.medication(p));
+      const m = (await q('insert into medication (patient_id, name_enc, dose_schema, tablets_per_day, tablets_on_hand, pause_weekdays, counted_at) values ($1,$2,$3,$4,$5,$6,$7) returning id', [p, medEnc, o.dose, tpd, (o.supply + ago_) * tpd, o.pauses ?? [], ago(ago_)], c))[0].id;
+      return { p, m, med: medEnc, dose: o.dose };
     };
     const luca = await patient({ name: 'Luca M.', born: 1991, site: A, pharmacy: see, doctor: keller, med: 'Methylphenidat ret. 36 mg', dose: '1-0-0', supply: 9, control: 74, streak: 214, code: DEMO_CODES.luca });
     const nina = await patient({ name: 'Nina R.', born: 1987, site: A, pharmacy: bahnhof, doctor: keller, med: 'Lisdexamfetamin 50 mg', dose: '1-0-0', supply: 3, control: 41, streak: 120, before: 300 }); // hatte vor 4 Monaten eine Lücke: «Neuer Abschnitt»
     const jonas = await patient({ name: 'Jonas B.', born: 1999, site: B, pharmacy: dorf, doctor: keller, med: 'Methylphenidat 10 mg', dose: '1-1-0', supply: 6, control: 400, streak: 60 }); // Kontrolle über 12 Monate: Stopp
     const sara = await patient({ name: 'Sara K.', born: 1979, site: C, pharmacy: seestr, doctor: keller, med: 'Methylphenidat ret. 54 mg', dose: '1-0-0', supply: 12, control: 28, streak: 400 });
     const marc = await patient({ name: 'Marc T.', born: 1994, site: A, pharmacy: see, doctor: keller, med: 'Lisdexamfetamin 30 mg', dose: '1-0-0', supply: 5, control: 88, streak: 95, pauses: [0, 6] }); // Wochenende ohne
-    const elena = await patient({ name: 'Elena F.', born: 2001, site: B, pharmacy: rot, doctor: huber, med: 'Methylphenidat ret. 27 mg', dose: '1-0-0', supply: 20, control: 205, streak: 30, code: DEMO_CODES.elena, countedDaysAgo: 8 }); // zeigt «Stimmt es noch?»
+    await patient({ name: 'Elena F.', born: 2001, site: B, pharmacy: rot, doctor: huber, med: 'Methylphenidat ret. 27 mg', dose: '1-0-0', supply: 20, control: 205, streak: 30, code: DEMO_CODES.elena, countedDaysAgo: 8 }); // zeigt «Stimmt es noch?»
 
     // Zwei Routine-Fälle für den Routine-Stapel: gleiches Medikament wie zuletzt, Check-in unauffällig, Kontrolle nicht fällig.
     const tim = await patient({ name: 'Tim W.', born: 1989, site: A, pharmacy: see, doctor: keller, med: 'Methylphenidat ret. 18 mg', dose: '1-0-0', supply: 9, control: 60, streak: 300 });
@@ -68,9 +72,9 @@ export async function seed() {
 
     const order = async (x: { no: number; pt: any; at: number; status: State; checkin: object; months: number; supplyAt: number; decided?: number; form?: string; shipped?: number; ready?: number; picked?: number; flags?: string[] }) => {
       await c.query(
-        `insert into rx_order (no, patient_id, medication_id, medication_name, dose_schema, months, approved_months, status, checkin_enc, flags, supply_days_at_order, created_at, updated_at, decided_by, decided_at, rx_form_no, shipped_at, ready_at, picked_up_at)
+        `insert into rx_order (no, patient_id, medication_id, medication_name_enc, dose_schema, months, approved_months, status, checkin_enc, flags, supply_days_at_order, created_at, updated_at, decided_by, decided_at, rx_form_no, shipped_at, ready_at, picked_up_at)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16,$17,$18) returning id`,
-        [x.no, x.pt.p, x.pt.m, x.pt.med, x.pt.dose, x.months, x.decided !== undefined ? x.months : null, x.status, encJson(x.checkin), JSON.stringify(x.flags ?? []), x.supplyAt, ago(x.at),
+        [x.no, x.pt.p, x.pt.m, x.pt.med, x.pt.dose, x.months, x.decided !== undefined ? x.months : null, x.status, encJson(x.checkin, ctx.checkin(x.pt.p)), JSON.stringify(x.flags ?? []), x.supplyAt, ago(x.at),
           x.decided !== undefined ? keller : null, x.decided !== undefined ? ago(x.decided) : null, x.form ?? null, x.shipped !== undefined ? ago(x.shipped) : null, x.ready !== undefined ? ago(x.ready) : null, x.picked !== undefined ? ago(x.picked) : null]);
       // Verlauf als Ereignisse (gleiche Quelle wie die Statusleiste der App).
       const { id } = (await q('select id from rx_order where no = $1', [x.no], c))[0];
@@ -123,7 +127,7 @@ export async function seed() {
     }
 
     const msg = async (pt: any, fromPatient: boolean, body: string, at: number, read: boolean) =>
-      c.query('insert into message (patient_id, from_patient, staff_id, body_enc, created_at, read_at) values ($1,$2,$3,$4,$5,$6)', [pt.p, fromPatient, fromPatient ? null : keller, encrypt(body), ago(at), read ? ago(at) : null]);
+      c.query('insert into message (patient_id, from_patient, staff_id, body_enc, created_at, read_at) values ($1,$2,$3,$4,$5,$6)', [pt.p, fromPatient, fromPatient ? null : keller, encrypt(body, ctx.message(pt.p)), ago(at), read ? ago(at) : null]);
     await msg(luca, false, 'Dein Bericht für die Versicherung liegt in der Praxis bereit.', 12, true);
     await msg(nina, true, 'Kann das Rezept diesmal an die Bahnhof-Apotheke gehen? Ich arbeite jetzt dort in der Nähe.', 0.2, false);
 

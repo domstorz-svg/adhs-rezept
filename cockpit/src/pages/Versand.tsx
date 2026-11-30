@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
 import { api, ApiError, fmtDate, fmtDT, post } from '../api';
 import { useLoad, type Ctx } from '../App';
+import type { PrintSheet as Print, ShippingRow as Row } from '../../../contract';
 
-type Row = { id: string; no: string; status: 'FREIGEGEBEN' | 'GEDRUCKT' | 'UNTERSCHRIEBEN' | 'VERSENDET' | 'EINGETROFFEN'; patient: { ref: string; name: string }; medication: string; dose: string; months: number; pharmacy: string; pharmacyHin: string; doctor: string; decidedAt: string; formNo: string | null; shippedAt: string | null };
 
 export const statusPill = (s: string) => ({
   VORBEREITET: <span className="pill p-neutral">Entwurf</span>, GESENDET: <span className="pill p-new">Neu</span>, KONTROLLE: <span className="pill p-warn">Kontrolle verlangt</span>,
@@ -16,7 +16,7 @@ export function Versand({ ctx }: { ctx: Ctx }) {
   const [formNo, setFormNo] = useState<Record<string, string>>({});
   const isMpa = ctx.me.role === 'MPA';
   // Fehler verhindern statt melden: «Versendet» erst mit gültiger Formular-Nummer.
-  const formOk = (id: string) => /^[A-Za-z0-9 \-]{4,30}$/.test((formNo[id] ?? '').trim());
+  const formOk = (id: string) => /^[A-Za-z0-9 -]{4,30}$/.test((formNo[id] ?? '').trim());
 
   const ship = async (r: Row) => {
     try {
@@ -68,7 +68,7 @@ export function Versand({ ctx }: { ctx: Ctx }) {
       return;
     }
     if (!scanned) { ctx.toast('Zuerst den Strichcode auf dem Formular scannen (Bestellnummer, z. B. B-2041).'); return; }
-    if (!/^[A-Za-z0-9 \-]{4,30}$/.test(v)) { ctx.toast('Das sieht nicht nach einer Formularnummer aus.'); return; }
+    if (!/^[A-Za-z0-9 -]{4,30}$/.test(v)) { ctx.toast('Das sieht nicht nach einer Formularnummer aus.'); return; }
     try {
       await post(`/orders/${scanned.id}/ship`, { formNo: v, confirmSigned: true });
       ctx.toast(`${scanned.patient.name}: versendet mit Formular ${v}.`);
@@ -157,7 +157,6 @@ function Nudge({ label, value, onChange }: { label: string; value: number; onCha
   );
 }
 
-type Print = { no: string; patient: string; ref: string; birthYear: number; medication: string; dose: string; months: number; quantity: number; doctor: string; pharmacy: string; decidedAt: string };
 
 export function PrintSheet({ id }: { id: string }) {
   const { data, error } = useLoad<Print>(() => api(`/orders/${id}/print`), [id]);

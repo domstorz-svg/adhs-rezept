@@ -6,3 +6,6 @@ web-build
 *.log
 test-results
 playwright-report
+deploy/secrets/
+deploy/.env
+backups/

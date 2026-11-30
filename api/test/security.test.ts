@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { buildApp } from '../src/server.js';
 import { seed, DEMO_PASSWORD, DEMO_CODES } from '../src/seed.js';
 import { pool, one } from '../src/db.js';
-import { totpAt } from '../src/crypto.js';
+import { decrypt, totpAt } from '../src/crypto.js';
+import { ctx } from '../src/fields.js';
 import { resolveDemoMode } from '../src/config.js';
 
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -223,7 +224,7 @@ describe('Patienten-Isolation', () => {
     const pid = (await one(`select id from patient where activated_at is null limit 1`))?.id
       ?? (await one(`select id from patient limit 1`)).id;
     const { activationCode } = (await app.inject({ method: 'POST', url: `/api/staff/patients/${pid}/activation-code`, headers: { cookie: mpa, ...H } })).json();
-    const born = (await one('select birth_year from patient where id = $1', [pid])).birth_year;
+    const born = Number(decrypt((await one('select birth_year_enc from patient where id = $1', [pid])).birth_year_enc, ctx.birthYear(pid)));
     for (let i = 0; i < 5; i++) {
       await app.inject({ method: 'POST', url: '/api/patient/activate', payload: { code: activationCode, birthYear: born + 1, deviceName: 'x', pin: '482913' }, remoteAddress: freshIp() });
     }
@@ -286,7 +287,7 @@ describe('Eingaben und Fehler', () => {
 describe('Daten und Protokoll', () => {
   test('Namen und Nachrichten liegen verschlüsselt in der Datenbank', async () => {
     const p = await one(`select name_enc from patient where ref = 'P-1001'`);
-    assert.ok(p.name_enc.startsWith('v1.'));
+    assert.ok(p.name_enc.startsWith('v2.'));
     const raw = await one(`select string_agg(body_enc, '') b from message`);
     assert.doesNotMatch(raw.b, /Rezept|Apotheke|Termin/);
   });
@@ -358,9 +359,9 @@ describe('Web-Vorschau: Geräte-Geheimnis nur als HttpOnly-Cookie', () => {
   let p: { id: string; code: string; birthYear: number };
   before(async () => {
     const mpa = await login('brunner@demo.example');
-    const pt = await one(`select id, birth_year from patient where ref = 'P-1002'`);
+    const pt = await one(`select id, birth_year_enc from patient where ref = 'P-1002'`);
     const r = await app.inject({ method: 'POST', url: `/api/staff/patients/${pt.id}/activation-code`, headers: { cookie: mpa, ...H } });
-    p = { id: pt.id, code: r.json().activationCode, birthYear: pt.birth_year };
+    p = { id: pt.id, code: r.json().activationCode, birthYear: Number(decrypt(pt.birth_year_enc, ctx.birthYear(pt.id))) };
   });
 
   test('Aktivierung mit webCookie gibt kein Geheimnis an JavaScript heraus, Entsperren klappt per Cookie', async () => {

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { buildApp } from '../src/server.js';
 import { seed, DEMO_PASSWORD } from '../src/seed.js';
 import { pool, one, q, tx } from '../src/db.js';
-import { totpAt } from '../src/crypto.js';
+import { decrypt, totpAt } from '../src/crypto.js';
+import { ctx } from '../src/fields.js';
 import { verifyChain } from '../src/audit.js';
 import { STATES, TRANSITIONS, OPEN_STATES, canTransition, expireStale, transition, type State } from '../src/orderState.js';
 
@@ -19,9 +20,9 @@ let ipN = 0;
 
 /** Legt für einen Patienten ohne offene Bestellung eine neue an (über die App-Regel: nur VORBEREITET oder GESENDET). */
 async function newOrder(ref: string, status: 'GESENDET' | 'VORBEREITET' = 'GESENDET', createdAgo = '0 seconds') {
-  const p = await one(`select p.id pid, m.id mid, m.name, m.dose_schema from patient p join medication m on m.patient_id = p.id where p.ref = $1`, [ref]);
+  const p = await one(`select p.id pid, m.id mid, m.name_enc name, m.dose_schema from patient p join medication m on m.patient_id = p.id where p.ref = $1`, [ref]);
   return (await one(
-    `insert into rx_order (patient_id, medication_id, medication_name, dose_schema, months, status, checkin_enc, supply_days_at_order, created_at, updated_at)
+    `insert into rx_order (patient_id, medication_id, medication_name_enc, dose_schema, months, status, checkin_enc, supply_days_at_order, created_at, updated_at)
      values ($1,$2,$3,$4,1,$5,'v1.x',5, now() - $6::interval, now() - $6::interval) returning id`, [p.pid, p.mid, p.name, p.dose_schema, status, createdAgo])).id as string;
 }
 const statusOf = async (id: string) => (await one('select status from rx_order where id = $1', [id])).status as State;
@@ -106,7 +107,7 @@ describe('Übergänge ausführen', () => {
     await assert.rejects(pool.query(`update rx_order set status = 'ABGEGEBEN' where id = $1`, [id]), /Ungültiger Übergang/);
     const p = await one(`select p.id, m.id mid from patient p join medication m on m.patient_id = p.id where p.ref = 'P-1001'`);
     await assert.rejects(pool.query(
-      `insert into rx_order (patient_id, medication_id, medication_name, dose_schema, months, status, checkin_enc, supply_days_at_order) values ($1,$2,'x','1-0-0',1,'FREIGEGEBEN','v1.x',5)`, [p.id, p.mid]), /Neue Bestellung/);
+      `insert into rx_order (patient_id, medication_id, medication_name_enc, dose_schema, months, status, checkin_enc, supply_days_at_order) values ($1,$2,'x','1-0-0',1,'FREIGEGEBEN','v1.x',5)`, [p.id, p.mid]), /Neue Bestellung/);
     await close(id);
   });
 
@@ -150,9 +151,9 @@ describe('Verfall und Zurückziehen', () => {
 
   test('Patient zieht eine gesendete Bestellung zurück, eine freigegebene nicht', async () => {
     const mpa = await staffLogin('brunner@demo.example');
-    const pid = await one(`select id, birth_year from patient where ref = 'P-1001'`);
+    const pid = await one(`select id, birth_year_enc from patient where ref = 'P-1001'`);
     const code = (await app.inject({ method: 'POST', url: `/api/staff/patients/${pid.id}/activation-code`, headers: { cookie: mpa, ...H } })).json().activationCode;
-    const a = (await app.inject({ method: 'POST', url: '/api/patient/activate', payload: { code, birthYear: pid.birth_year, deviceName: 'T', pin: '482913' }, remoteAddress: `10.77.0.${++ipN}` })).json();
+    const a = (await app.inject({ method: 'POST', url: '/api/patient/activate', payload: { code, birthYear: Number(decrypt(pid.birth_year_enc, ctx.birthYear(pid.id))), deviceName: 'T', pin: '482913' }, remoteAddress: `10.77.0.${++ipN}` })).json();
     const P = { authorization: `Bearer ${a.token}` };
     const o = await app.inject({ method: 'POST', url: '/api/patient/orders', headers: P, payload: { Wirkung: 'gut', Nebenwirkungen: 'keine', Schlaf: 'gut', months: 1 } });
     assert.equal(o.statusCode, 200, o.body);
