@@ -139,6 +139,28 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 | 10 | Barrierefreiheit (WCAG 2.2 AA) | fertig: axe-core-Prüfung aller App-Bildschirme und Cockpit-Bereiche inkl. Dialoge, Touch-Ziele ≥ 48 px in der App (≥ 24 px Cockpit), Screenreader-Namen und -Rollen, dekorative Zeichen versteckt, Kontraste nachgeschärft, Cockpit-Schrift in rem (folgt der Browser-Einstellung, 200 % ohne seitliches Scrollen), Sprunglink, «Bewegung reduzieren» geprüft |
 | 11 (Zusatz) | Tägliche Einnahme-Erinnerung | fertig: Uhrzeit wählbar (Standard 07:30), optional zweite Dosis (nur wenn der Plan eine hat), Push «Guten Morgen ☀️ Kurz an dich denken» ohne Medikament, «Genommen» zählt den Vorrat mit (auch früher eingenommen, ohne Doppelzählung), «Heute ausgelassen» neutral, nichts notiert = kein Vorwurf, Ruhezeit 21–7, Europe/Zurich, eigener Sender ohne Tageslimit der Leiter |
 
+### Stand der Umsetzung (30.11.2026, früh)
+
+| PR | Stand | Offen |
+|---|---|---|
+| 1 Bestellkern | 100 % | – |
+| 2 Vorrats-Engine | 100 % | – |
+| 3 Autopilot | 95 % | Erinnerung an jeden Monatsbezug bei 3-Monats-Rezepten |
+| 4 Erinnerungs-Leiter | 90 % | echter Push-Versand braucht ein EAS-Projekt und `PUSH_PROVIDER=expo`; Stufe 4 (Vertrauensperson) ist Horizont 2 |
+| 5 Fokus-Strasse | 100 % | – |
+| 6 Warnstufen | 100 % | – |
+| 7 Rezept-Strasse | 90 % | Feldpositionen mit echtem amtlichem Formular abgleichen |
+| 8 App-Status, Notfall, Mikrotexte | 100 % | – |
+| 9 Leitungs-Kennzahlen | 95 % | PDC wird genauer mit Apotheken-Rückmeldung «abgegeben» (H2) |
+| 10 Barrierefreiheit | 85 % | Prüfung mit echten Screenreadern und mit Betroffenen (G14) |
+| 11 Einnahme-Erinnerung (Zusatz) | 100 % | – |
+
+**Umsetzungsauftrag inkl. Zusatz: rund 95 %.** Tests: 167 API-Tests und 21 Playwright-Tests grün (inkl. WCAG-2.2-AA-Prüfung), Screenshots in `docs/DEMO.md` auf frischer Demo erzeugt.
+
+**Pilot-Reife: geschätzt 70 %** (vorher 60 %). Laut Konzept nur nach Rückfrage und deshalb nicht angefangen: Passkeys, Trennung Identitäts-/Gesundheitsdatenbank, Schlüsselrotation, Apotheken-Rückmeldelink per HIN, KIS über FHIR. Dazu kommen Hosting in der Schweiz, externer Pentest und DSFA.
+
+Reihenfolge zum Mergen: #1 → #2 → … → #11 (gestapelt, jeder PR baut auf dem vorherigen auf). Die CI läuft erst, wenn die Workflow-Datei aktiviert ist (siehe oben).
+
 ## Zusammenfassung Nachtarbeit (29./30.11.2026)
 
 | Etappe | Stand | Bemerkung |
