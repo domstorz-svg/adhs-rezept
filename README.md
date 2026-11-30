@@ -57,7 +57,7 @@ cd e2e && npm ci && npx playwright install chromium
 npx playwright test               # oder mit installiertem Chrome: npm run test:chrome
 ```
 
-CI (GitHub Actions): Lint, API-Tests mit Mindest-Abdeckung, Build Cockpit, Typecheck App, Backup-und-Wiederherstellungs-Probe, danach E2E gegen `docker compose up`. Workflow «Sicherheit»: CodeQL, `npm audit`, Geheimnis-Suche (gitleaks), Container-Scan (Trivy), wöchentlich auch ohne Änderung. Dependabot hält Pakete aktuell.
+CI (GitHub Actions): Lint, API-Tests mit Mindest-Abdeckung, Build Cockpit, Typecheck App, Backup-und-Wiederherstellungs-Probe, danach E2E gegen `docker compose up`. Workflow «Sicherheit»: CodeQL, `npm audit`, Geheimnis-Suche (gitleaks), Container-Scan (Grype), wöchentlich auch ohne Änderung. Dependabot hält Pakete aktuell.
 
 Qualität lokal: `npm run lint`, `npm run test:coverage`. Gemeinsamer Vertrag der Antworten: `contract/index.ts` (API-Test `contract.test.ts` prüft echte Antworten dagegen; Cockpit und App nutzen die Typen). Tests der nativen App auf Geräten: `app/.maestro/` (siehe dort).
 

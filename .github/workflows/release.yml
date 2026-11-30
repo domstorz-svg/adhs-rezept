@@ -36,12 +36,14 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           sbom: true
           provenance: mode=max
-      - uses: aquasecurity/trivy-action@v0.33.1
+      # Grype (Anchore): bekannte Lücken im Image, nur solche mit verfügbarem Fix, ab Schwere «hoch».
+      - uses: anchore/scan-action@v7
         with:
-          image-ref: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: '1'
+          image: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
       - uses: actions/attest-build-provenance@v2
         with:
           subject-name: ghcr.io/${{ github.repository }}

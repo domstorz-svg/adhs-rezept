@@ -56,9 +56,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t adhs-rezept:scan .
-      - uses: aquasecurity/trivy-action@v0.33.1
+      # Grype (Anchore): bekannte Lücken im Image, nur solche mit verfügbarem Fix, ab Schwere «hoch».
+      - uses: anchore/scan-action@v7
         with:
-          image-ref: adhs-rezept:scan
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: '1'
+          image: adhs-rezept:scan
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
