@@ -57,9 +57,7 @@ npx playwright test               # oder mit installiertem Chrome: npm run test:
 
 CI (GitHub Actions): API-Tests mit Postgres, Build Cockpit, Typecheck App, danach E2E gegen `docker compose up`.
 
-> **CI noch nicht aktiv:** Die Workflow-Datei liegt vorerst unter `ci/github-actions-ci.yml`, weil das lokale GitHub-Token keine `workflow`-Berechtigung hat und GitHub den Push nach `.github/workflows/` abgelehnt hat (sichere Variante: nichts am Token ändern ohne Rückfrage). Aktivieren:
-> `gh auth refresh -h github.com -s workflow && ./scripts/ci-aktivieren.sh`
-> Die ursprünglichen, nicht gepushten Commits mit der Datei am alten Ort liegen lokal im Branch `lokal/mit-workflow-originale` (kann danach gelöscht werden).
+Die Workflow-Datei liegt unter `.github/workflows/ci.yml` und läuft bei jedem Push auf main und bei jedem Pull Request.
 
 Native App: `cd app && EXPO_PUBLIC_API_URL=http://<IP>:8080 npx expo start` und mit Expo Go öffnen.
 
