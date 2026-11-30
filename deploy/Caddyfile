@@ -1,0 +1,26 @@
+# HTTPS mit automatischem Zertifikat (Let's Encrypt). Sicherheits-Header setzt die App selbst.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:8080 {
+		health_uri /api/health/ready
+		health_interval 10s
+	}
+	log {
+		output stdout
+		# Keine Anfrage-Inhalte und keine Cookies ins Log.
+		format filter {
+			wrap json
+			fields {
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				request>uri query {
+					delete code
+				}
+			}
+		}
+	}
+}

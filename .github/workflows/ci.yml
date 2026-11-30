@@ -57,6 +57,45 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npx tsc --noEmit -p .
 
+  backup:
+    name: Backup und Wiederherstellung
+    runs-on: ubuntu-24.04  # pg_dump/pg_restore 16 passend zur Datenbank
+    needs: [api]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: adhs
+          POSTGRES_PASSWORD: adhs_dev
+          POSTGRES_DB: adhs
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U adhs -d adhs"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgres://adhs:adhs_dev@localhost:5432/adhs
+      PGPASSWORD: adhs_dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq age postgresql-client-16
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build -w api
+      - name: Demo-Daten laden
+        working-directory: api
+        run: npm run seed
+      - name: Backup, Wiederherstellung in leere Datenbank, Prüfung
+        run: |
+          age-keygen -o "$RUNNER_TEMP/backup.key" 2> "$RUNNER_TEMP/pub.txt"
+          export BACKUP_AGE_RECIPIENT="$(grep -o 'age1[0-9a-z]*' "$RUNNER_TEMP/pub.txt")"
+          BACKUP_DIR="$RUNNER_TEMP/backups" ops/backup.sh
+          psql "$DATABASE_URL" -c 'create database restore_check'
+          BACKUP_AGE_IDENTITY="$RUNNER_TEMP/backup.key" RESTORE_DATABASE_URL=postgres://adhs:adhs_dev@localhost:5432/restore_check \
+            ops/restore-check.sh "$(ls "$RUNNER_TEMP"/backups/*.dump.age)"
+
   e2e:
     name: E2E (Playwright gegen Docker-Demo)
     runs-on: ubuntu-24.04  # Playwright 1.58 unterstützt ubuntu-latest (26.04) noch nicht
