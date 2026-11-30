@@ -29,7 +29,11 @@ WORKDIR /srv
 COPY package.json package-lock.json ./
 COPY api/package.json api/
 COPY cockpit/package.json cockpit/
-RUN npm ci --omit=dev -w api --no-audit --no-fund && npm cache clean --force
+# Sicherheitsupdates des Basis-Images einspielen; npm/npx/corepack danach entfernen (zur Laufzeit nicht nötig,
+# bringt aber eigene, oft veraltete Abhängigkeiten mit, die der Image-Scan zu Recht meldet).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
+ && npm ci --omit=dev -w api --no-audit --no-fund && npm cache clean --force \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /root/.npm
 COPY --from=build /src/api/dist api/dist
 COPY api/migrations api/migrations
 COPY --from=build /src/cockpit/dist cockpit/dist
