@@ -29,8 +29,86 @@ test.describe('Patienten-App (Web-Vorschau)', () => {
 
     await page.getByText('Zur Übersicht').click();
     await expect(page.getByText('Praxis ist dran')).toBeVisible();
-    await expect(page.getByText(/^Gesendet .* um \d\d:\d\d/)).toBeVisible();
+    // Statusleiste mit Zeitstempel und Prognose aus den Durchlaufzeiten der Praxis
+    await expect(page.getByText(/^Bereit meist bis (heute|morgen|Mo|Di|Mi|Do|Fr|Sa|So) (Vormittag|Mittag|Nachmittag|Abend)\.$/)).toBeVisible();
+    await expect(page.getByText(/^~(heute|morgen|Mo|Di|Mi|Do|Fr|Sa|So)$/).first()).toBeVisible();
     await expect(page.getByText(/0 Tage ohne Lücke/)).toHaveCount(0);
+  });
+
+  test('Autopilot: einmal wählen, unter «Ich» Schwelle ändern und ausschalten', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!, { tablets: 30 });
+    await activateApp(page, p, '482913', true);
+    await page.getByRole('tab', { name: /Ich/ }).click();
+    await expect(page.getByText('An: Wenn noch 10 Tage übrig sind, liegt die Bestellung bereit.')).toBeVisible();
+    await page.getByRole('button', { name: 'Einen Tag mehr' }).click();
+    await expect(page.getByText('An: Wenn noch 11 Tage übrig sind, liegt die Bestellung bereit.')).toBeVisible();
+    await page.getByText('Ausschalten', { exact: true }).click();
+    await expect(page.getByText('Aus: Du bestellst selbst.')).toBeVisible();
+  });
+
+  test('Erinnerungen: Anker wählen, «Später» nur mit konkretem Anker', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!, { tablets: 5 });
+    await activateApp(page, p);
+    await page.getByText('Wenn ich zu Hause bin', { exact: true }).click();
+    await expect(page.getByText(/Okay\. Wir erinnern dich .* um \d\d:\d\d\./)).toBeVisible();
+    await page.getByRole('tab', { name: /Ich/ }).click();
+    await expect(page.getByText('Höchstens eine pro Tag, nie zwischen 21 und 7 Uhr. Sie enden, sobald du bestellt hast.')).toBeVisible();
+    await page.getByRole('button', { name: '09:00' }).click();
+    await expect(page.getByRole('button', { name: '09:00' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('Notfall-Knopf unter 4 Tagen: ruhig, ohne Fragen, Praxis ruft zurück', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!, { tablets: 2 });
+    await activateApp(page, p);
+    await expect(page.getByText('Kein Problem. Wir machen es jetzt schnell.')).toBeVisible();
+    await page.getByRole('button', { name: /Ich habe fast nichts mehr/ }).click();
+    await expect(page.getByText('Praxis ist dran')).toBeVisible();
+    await expect(page.getByText(/ruft dich heute zurück\. Sie sagt dir/)).toBeVisible();
+    await expect(page.getByRole('button', { name: /Ich habe fast nichts mehr/ })).toHaveCount(0);
+  });
+
+  test('Halbe Bestellung bleibt: nach dem Neuladen «Weitermachen, wo du warst»', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!, { tablets: 5 });
+    await activateApp(page, p, '730514');
+    await page.getByText('Nachbestellen', { exact: true }).click();
+    await page.getByText('mittel', { exact: true }).click();
+    await expect(page.getByText('Frage 2 von 4')).toBeVisible();
+    await page.reload();
+    await typePin(page, '730514');
+    await page.getByRole('button', { name: /Weitermachen, wo du warst · Frage 2 von 4/ }).click();
+    await expect(page.getByText('Frage 2 von 4')).toBeVisible();
+    await page.getByText('Zurück').click();
+    await expect(page.getByRole('button', { name: /^mittel/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('Tägliche Einnahme: einschalten, «Genommen», Vorrat zählt mit, kein Vorwurf', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!, { tablets: 20 });
+    await activateApp(page, p);
+    await page.getByRole('tab', { name: /Ich/ }).click();
+    await expect(page.getByText('Aus. Auf Wunsch eine kurze Erinnerung pro Einnahme.')).toBeVisible();
+    await page.getByText('Einschalten', { exact: true }).click();
+    await expect(page.getByRole('button', { name: '07:30' })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('tab', { name: /Heute/ }).click();
+    const before = Number((await page.getByText(/\d+ Tabletten$/).first().textContent())!.match(/(\d+) Tabletten/)![1]);
+    await page.getByText('Genommen', { exact: true }).click();
+    await expect(page.getByText('Danke. Notiert.')).toBeVisible();
+    await expect(page.getByText('✓ Heute notiert')).toBeVisible();
+    const after = Number((await page.getByText(/\d+ Tabletten$/).first().textContent())!.match(/(\d+) Tabletten/)![1]);
+    expect(after === before - 1 || after === before, `Vorrat ${before} → ${after}`).toBe(true); // nach 8 Uhr schon eingerechnet
+    await expect(page.locator('body')).not.toContainText(/vergessen|verpasst/i);
+  });
+
+  test('Vorrat korrigieren mit Plus/Minus, ohne Tastatur', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!, { tablets: 20 });
+    await activateApp(page, p);
+    await page.getByRole('tab', { name: /Ich/ }).click();
+    await expect(page.getByText('Die App rechnet mit 20 Tabletten.')).toBeVisible();
+    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Eine Tablette weniger' }).click();
+    await expect(page.getByLabel('17 Tabletten')).toBeVisible();
+    await page.getByText('Speichern', { exact: true }).click();
+    await expect(page.getByText('Die App rechnet mit 17 Tabletten.')).toBeVisible();
+    await page.getByRole('tab', { name: /Heute/ }).click();
+    await expect(page.getByText(/17 Tabletten/)).toBeVisible();
   });
 
   test('Sperren, falsche PIN zählt herunter, richtige entsperrt', async ({ page, baseURL }) => {

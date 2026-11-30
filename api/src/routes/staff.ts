@@ -11,6 +11,11 @@ import { HttpError, parse } from '../http.js';
 import { allow, COOKIE, loadSession, requireStaff, setSessionCookie, type Role, type StaffUser } from '../staffAuth.js';
 import { CHECKIN_OK, controlDue, daysSince, orderNo, supplyDays } from '../domain.js';
 import { OPEN_STATES, SHIPPING_STATES, transition } from '../orderState.js';
+import { supply } from '../supply.js';
+import { LANE_ORDER, triage } from '../triage.js';
+import { RULES, RULESET_VERSION, evaluate, type Warning } from '../rules/index.js';
+import { renderBatch } from '../printBatch.js';
+import { kpis } from '../kpi.js';
 
 const actorOf = (req: FastifyRequest): Actor => ({ type: 'STAFF', id: req.staff!.id, label: `${req.staff!.display_name} (${roleLabel[req.staff!.role]})` });
 export const roleLabel: Record<Role, string> = { ARZT: 'Ärztin/Arzt', MPA: 'MPA', LEITUNG: 'Praxisleitung', ADMIN: 'Admin' };
@@ -196,46 +201,90 @@ export async function staffRoutes(app: FastifyInstance) {
       const [v] = await q(`select count(*)::int n from rx_order o join patient p on p.id = o.patient_id where o.status = any($3::order_status[]) and ${inScope(1)}`, [...sc, SHIPPING_STATES]);
       const pts = await q(`select p.last_control_at from patient p where ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...sc]);
       const [m] = await q(`select count(*)::int n from message m join patient p on p.id = m.patient_id where m.from_patient and m.read_at is null and ${inScope(1)}`, sc);
-      return { freigabe: f.n, versand: v.n, recall: pts.filter((p) => controlDue(p.last_control_at)).length, nachrichten: m.n };
+      const luecke = u.role === 'ARZT' || u.role === 'MPA' ? (await gaps(u)).length : 0;
+      return { freigabe: f.n, versand: v.n, recall: pts.filter((p) => controlDue(p.last_control_at)).length, nachrichten: m.n, luecke };
     });
 
     // ---- Freigaben ----
-    r.get('/api/staff/orders/open', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
-      const u = req.staff!;
+    /** Offene Bestellungen mit Spur und Gründen. Mit onlyId: nur diese (für die Spur zum Zeitpunkt der Entscheidung). */
+    const openOrders = async (u: StaffUser, onlyId: string | null = null, c: any = pool) => {
       const rows = await q(
         `select o.*, p.ref, p.name_enc, p.birth_year, p.last_control_at, p.doctor_id, s.name site, ph.name pharmacy, d.display_name doctor,
-                m.tablets_on_hand, m.tablets_per_day, m.counted_at,
+                m.tablets_on_hand, m.tablets_per_day, m.counted_at, m.pause_weekdays,
                 (select max(o2.shipped_at) from rx_order o2 where o2.patient_id = o.patient_id and o2.shipped_at is not null) last_rx_at,
-                (select min(a.starts_at) from appointment_slot a where a.patient_id = o.patient_id and a.starts_at > now()) next_appointment
+                (select min(a.starts_at) from appointment_slot a where a.patient_id = o.patient_id and a.starts_at > now()) next_appointment,
+                prev.checkin_enc prev_checkin, prev.medication_name prev_med, prev.dose_schema prev_dose,
+                (select count(*)::int from rx_order o4 where o4.patient_id = o.patient_id and o4.id <> o.id
+                   and o4.status in ('GESENDET','KONTROLLE','FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN')) other_open
            from rx_order o join patient p on p.id = o.patient_id join site s on s.id = p.site_id
            join pharmacy ph on ph.id = p.pharmacy_id join medication m on m.id = o.medication_id join staff_user d on d.id = p.doctor_id
-          where o.status = 'GESENDET' and ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...scopeParams(u)]);
-      const list = rows.map((o) => {
+           left join lateral (select o3.checkin_enc, o3.medication_name, o3.dose_schema from rx_order o3 where o3.patient_id = o.patient_id and o3.id <> o.id
+               and o3.decided_at is not null and o3.status not in ('ABGELEHNT','KONTROLLE') order by o3.decided_at desc limit 1) prev on true
+          where o.status = 'GESENDET' and ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)} and ($4::uuid is null or o.id = $4)`,
+        [u.role === 'ARZT' ? u.id : null, ...scopeParams(u), onlyId], c);
+      return rows.map((o) => {
         const checkin = decJson(o.checkin_enc);
+        const s = supply(o);
+        const prevCheckin = o.prev_checkin ? decJson(o.prev_checkin) : null;
+        const t = triage({
+          supplyDays: s.days, flags: o.flags, months: o.months, controlDue: controlDue(o.last_control_at), checkin,
+          previous: o.prev_med ? { checkin: prevCheckin, medication: o.prev_med, dose: o.prev_dose } : null, medication: o.medication_name, dose: o.dose_schema,
+        });
+        const checkinFlags = Object.entries(checkin).filter(([, v]) => !CHECKIN_OK.has(String(v))).map(([k]) => k);
+        const warnings = evaluate({ months: o.months, flags: o.flags, supplyDays: s.days, daysSinceControl: daysSince(o.last_control_at), otherOpenOrders: o.other_open, autopilot: o.autopilot, checkinFlags });
         return {
           id: o.id, no: orderNo(o.no), createdAt: o.created_at, months: o.months, medication: o.medication_name, dose: o.dose_schema,
-          patient: { ref: o.ref, name: name(o.name_enc), birthYear: o.birth_year, site: o.site, pharmacy: o.pharmacy, doctor: o.doctor },
-          supplyDays: supplyDays(o), supplyAtOrder: o.supply_days_at_order,
+          lane: t.lane, why: t.why, warnings, rulesetVersion: RULESET_VERSION, autopilot: o.autopilot, previousCheckin: prevCheckin,
+          patient: { id: o.patient_id, ref: o.ref, name: name(o.name_enc), birthYear: o.birth_year, site: o.site, pharmacy: o.pharmacy, doctor: o.doctor },
+          ...((s) => ({ supplyDays: s.days, supplyUntil: s.until, supplyUncertainDays: s.uncertaintyDays }))(supply(o)), supplyAtOrder: o.supply_days_at_order,
           lastControlAt: o.last_control_at, controlDue: controlDue(o.last_control_at), daysSinceControl: daysSince(o.last_control_at),
           lastRxAt: o.last_rx_at, nextAppointment: o.next_appointment,
           checkin, checkinFlags: Object.entries(checkin).filter(([, v]) => !CHECKIN_OK.has(String(v))).map(([k]) => k),
           flags: o.flags, canDecide: u.role === 'ARZT' && o.doctor_id === u.id,
         };
-      }).sort((a, b) => a.supplyDays - b.supplyDays);
+      }).sort((a, b) => LANE_ORDER[a.lane] - LANE_ORDER[b.lane] || a.supplyDays - b.supplyDays);
+    };
+
+    r.get('/api/staff/orders/open', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
+      const list = await openOrders(req.staff!);
       await tx((c) => audit(c, actorOf(req), 'orders.viewed', 'rx_order', null, { orders: list.map((o) => o.no) }, req.ip));
       return list;
     });
 
+    // Zeit pro Entscheidung: vom Anzeigen der Bestellung bis zum Tastendruck (gemessen im Cockpit, ohne Rückgängig-Fenster).
+    const timing = z.number().int().min(0).max(3_600_000).optional();
+    const decisionMeta = async (c: any, u: StaffUser, id: string, ms?: number) => {
+      const [o] = await openOrders(u, id, c);
+      return { meta: { decision_ms: ms ?? null, decision_lane: o?.lane ?? null }, warnings: (o?.warnings ?? []) as Warning[] };
+    };
+    /** Warnungen zur Entscheidung festhalten. Übergangen = trotz Stopp/Achtung freigegeben (die 3-Monats-Regel ist mit der Bestätigung erfüllt). */
+    const recordWarnings = async (c: any, orderId: string, warnings: Warning[], decision: 'approve' | 'control' | 'reject', staffId: string, reason?: string) => {
+      const overridden: string[] = [];
+      for (const w of warnings.filter((x) => x.level !== 'INFO')) {
+        const ov = decision === 'approve' && w.id !== 'drei-monate-ohne-begruendung';
+        if (ov) overridden.push(w.id);
+        await c.query(`insert into warning_event (order_id, rule_id, rule_version, ruleset_version, level, decision, overridden, reason_enc, staff_id) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [orderId, w.id, w.version, RULESET_VERSION, w.level, decision, ov, ov && w.level === 'STOPP' && reason ? encrypt(reason) : null, staffId]);
+      }
+      return overridden;
+    };
+
     r.post('/api/staff/orders/:id/approve', { preHandler: allow('ARZT') }, async (req) => {
       const { id } = req.params as { id: string };
-      const b = parse(z.object({ months: z.union([z.literal(1), z.literal(3)]), justified: z.boolean().optional() }), req.body);
+      const b = parse(z.object({ months: z.union([z.literal(1), z.literal(3)]), justified: z.boolean().optional(), durationMs: timing,
+        // Stopp-Warnung übergehen nur mit Begründung (verschlüsselt gespeichert, nicht im Protokoll).
+        override: z.object({ reason: z.string().trim().min(5).max(500) }).optional() }), req.body);
       if (b.months === 3 && !b.justified) throw new HttpError(400, 'Für 3 Monate muss die Begründung in der Krankengeschichte bestätigt sein', 'JUSTIFICATION');
       return tx(async (c) => {
         const o = await orderForDecision(c, id, req.staff!);
+        const { meta, warnings } = await decisionMeta(c, req.staff!, id, b.durationMs);
+        const stop = warnings.filter((w) => w.level === 'STOPP');
+        if (stop.length && !b.override) throw new HttpError(409, `Stopp: ${stop.map((w) => `${w.title}. ${w.action}`).join(' ')}`, 'WARNING_STOP');
+        const overridden = await recordWarnings(c, id, warnings, 'approve', req.staff!.id, b.override?.reason);
         await transition(c, id, 'FREIGEGEBEN', actorOf(req), {
-          reason: 'Ärztliche Freigabe', action: 'order.approved', ip: req.ip,
-          details: { months: b.months, requested: o.months, justified: !!b.justified },
-          set: { approved_months: b.months, decided_by: req.staff!.id, decided_at: new Date() },
+          reason: overridden.length ? 'Ärztliche Freigabe trotz Warnung' : 'Ärztliche Freigabe', action: 'order.approved', ip: req.ip,
+          details: { months: b.months, requested: o.months, justified: !!b.justified, lane: meta.decision_lane, ms: meta.decision_ms, rulesetVersion: RULESET_VERSION, overridden },
+          set: { approved_months: b.months, decided_by: req.staff!.id, decided_at: new Date(), ...meta },
         });
         return { ok: true };
       });
@@ -243,13 +292,16 @@ export async function staffRoutes(app: FastifyInstance) {
 
     r.post('/api/staff/orders/:id/control', { preHandler: allow('ARZT') }, async (req) => {
       const { id } = req.params as { id: string };
+      const b = parse(z.object({ durationMs: timing }), req.body ?? {});
       return tx(async (c) => {
         const o = await orderForDecision(c, id, req.staff!);
+        const { meta, warnings } = await decisionMeta(c, req.staff!, id, b.durationMs);
+        await recordWarnings(c, id, warnings, 'control', req.staff!.id);
         await transition(c, id, 'KONTROLLE', actorOf(req), {
           reason: 'Kontrolle vor dem nächsten Rezept', action: 'order.control_requested', ip: req.ip,
-          set: { decided_by: req.staff!.id, decided_at: new Date() },
+          set: { decided_by: req.staff!.id, decided_at: new Date(), ...meta },
         });
-        await sendPracticeMessage(c, o.patient_id, req.staff!.id, 'Bevor wir das nächste Rezept ausstellen, möchten wir dich kurz sehen. Wähle in der App einen Termin für eine Video-Kontrolle.');
+        await sendPracticeMessage(c, o.patient_id, req.staff!.id, 'Kurz sehen, dann gibt es das Rezept. Wähle in der App einen Termin für eine Video-Kontrolle.');
         return { ok: true };
       });
     });
@@ -259,6 +311,7 @@ export async function staffRoutes(app: FastifyInstance) {
       const b = parse(z.object({ reason: z.string().trim().min(3).max(1000) }), req.body);
       return tx(async (c) => {
         const o = await orderForDecision(c, id, req.staff!);
+        await recordWarnings(c, id, (await decisionMeta(c, req.staff!, id)).warnings, 'reject', req.staff!.id);
         // Der Freitext ist Gesundheitsdatum: nur verschlüsselt in der Bestellung, nie im Ereignis oder Protokoll.
         await transition(c, id, 'ABGELEHNT', actorOf(req), {
           reason: 'Ärztliche Ablehnung (Begründung als Nachricht)', action: 'order.rejected', ip: req.ip,
@@ -294,10 +347,14 @@ export async function staffRoutes(app: FastifyInstance) {
 
     r.post('/api/staff/orders/:id/ship', { preHandler: allow('MPA') }, async (req) => {
       const { id } = req.params as { id: string };
-      const b = parse(z.object({ formNo: z.string().trim().regex(/^[A-Za-z0-9 \-]{4,30}$/) }), req.body);
+      // confirmSigned: Scan eines gedruckten Formulars aus dem unterschriebenen Stapel belegt auch die Unterschrift.
+      const b = parse(z.object({ formNo: z.string().trim().regex(/^[A-Za-z0-9 \-]{4,30}$/), confirmSigned: z.boolean().optional() }), req.body);
       return tx(async (c) => {
         const o = await one(`select o.*, ph.name pharmacy, ph.hin_address from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id where o.id = $1 and ${inScope(2)} for update of o`, [id, ...scopeParams(req.staff!)], c);
         if (!o) throw new HttpError(404, 'Nicht gefunden');
+        if (o.status === 'GEDRUCKT' && b.confirmSigned) {
+          await transition(c, id, 'UNTERSCHRIEBEN', actorOf(req), { reason: 'Unterschrift beim Scannen bestätigt', action: 'rx.signed', ip: req.ip, set: { signed_by: req.staff!.id, signed_at: new Date() } });
+        }
         await transition(c, id, 'VERSENDET', actorOf(req), {
           reason: 'Original an die Apotheke', action: 'rx.shipped', ip: req.ip,
           details: { formNo: b.formNo, pharmacy: o.pharmacy, hinNotice: `simuliert an ${o.hin_address}` },
@@ -333,6 +390,61 @@ export async function staffRoutes(app: FastifyInstance) {
       });
     };
     r.post('/api/staff/orders/:id/printed', { preHandler: allow('ARZT', 'MPA') }, shippingStep('GEDRUCKT'));
+
+    // Sammeldruck: alle gewählten Rezepte als ein PDF fürs amtliche Formular (Versatz für den Drucker in mm).
+    r.post('/api/staff/print-batch', { preHandler: allow('ARZT', 'MPA') }, async (req, reply) => {
+      const b = parse(z.object({ ids: z.array(z.string().uuid()).min(1).max(50), offsetX: z.number().min(-15).max(15).default(0), offsetY: z.number().min(-15).max(15).default(0) }), req.body);
+      const items = await tx(async (c) => {
+        const rows = await q(
+          `select o.*, p.ref, p.name_enc, p.birth_year, ph.name pharmacy, ph.city pharmacy_city, d.display_name doctor, m.tablets_per_day
+             from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id
+             join staff_user d on d.id = o.decided_by join medication m on m.id = o.medication_id
+            where o.id = any($1::uuid[]) and o.status in ('FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN') and ${inScope(2)} order by ph.name, o.no for update of o`,
+          [b.ids, ...scopeParams(req.staff!)], c);
+        if (rows.length !== new Set(b.ids).size) throw new HttpError(404, 'Nicht alle Rezepte gefunden oder druckbar');
+        for (const o of rows.filter((x) => x.status === 'FREIGEGEBEN')) {
+          await transition(c, o.id, 'GEDRUCKT', actorOf(req), { reason: 'Sammeldruck', action: 'rx.printed', ip: req.ip, set: { printed_by: req.staff!.id, printed_at: new Date() } });
+        }
+        await audit(c, actorOf(req), 'rx.batch_printed', 'rx_order', null, { orders: rows.map((o) => orderNo(o.no)), offset: [b.offsetX, b.offsetY] }, req.ip);
+        return rows.map((o) => ({
+          no: orderNo(o.no), patient: name(o.name_enc), ref: o.ref, birthYear: o.birth_year, medication: o.medication_name, dose: o.dose_schema,
+          quantity: Math.ceil(o.approved_months * 30 * o.tablets_per_day), months: o.approved_months, doctor: o.doctor, pharmacy: `${o.pharmacy}, ${o.pharmacy_city}`, decidedAt: o.decided_at,
+        }));
+      });
+      const pdf = await renderBatch(items, { x: b.offsetX, y: b.offsetY }, config.demoMode);
+      return reply.type('application/pdf').header('content-disposition', 'inline; filename="btm-sammeldruck.pdf"').send(Buffer.from(pdf));
+    });
+
+    // «Droht Lücke»: Vorrat ≤ 2 Tage, keine laufende Bestellung (Stufe 5 der Erinnerungs-Leiter). Mensch vor Maschine.
+    const gaps = async (u: StaffUser) => {
+      const rows = await q(
+        `select p.id, p.ref, p.name_enc, s.name site, d.display_name doctor, p.activated_at, m.tablets_on_hand, m.tablets_per_day, m.counted_at, m.dose_schema, m.pause_weekdays,
+                (select max(g.at) from gap_call g where g.patient_id = p.id) last_call,
+                (select g.outcome from gap_call g where g.patient_id = p.id order by g.at desc limit 1) last_outcome,
+                exists (select 1 from rx_order o where o.patient_id = p.id and o.status in ('GESENDET','KONTROLLE') and o.flags ? 'NOTFALL') emergency
+           from patient p join medication m on m.patient_id = p.id join site s on s.id = p.site_id join staff_user d on d.id = p.doctor_id
+          where ${inScope(1)} and (not exists (select 1 from rx_order o where o.patient_id = p.id
+                and o.status in ('GESENDET','KONTROLLE','FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN'))
+             or exists (select 1 from rx_order o where o.patient_id = p.id and o.status in ('GESENDET','KONTROLLE') and o.flags ? 'NOTFALL'))`, scopeParams(u));
+      // Notfall-Knopf zuerst (Rückruf am gleichen Tag), dann nach Vorrat.
+      return rows.map((p) => ({ p, s: supply(p) })).filter(({ p, s }) => p.emergency || s.days <= 2).sort((a, b) => Number(b.p.emergency) - Number(a.p.emergency) || a.s.days - b.s.days)
+        .map(({ p, s }) => ({ patientId: p.id, ref: p.ref, name: name(p.name_enc), site: p.site, doctor: p.doctor, supplyDays: s.days, until: s.until, app: !!p.activated_at, emergency: p.emergency, lastCall: p.last_call, lastOutcome: p.last_outcome }));
+    };
+    r.get('/api/staff/gaps', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
+      const list = await gaps(req.staff!);
+      await tx((c) => audit(c, actorOf(req), 'gaps.viewed', 'patient', null, { count: list.length }, req.ip));
+      return list;
+    });
+    r.post('/api/staff/patients/:id/gap-call', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
+      const { id } = req.params as { id: string };
+      const b = parse(z.object({ outcome: z.enum(['ERREICHT', 'NICHT_ERREICHT', 'NACHRICHT']) }), req.body);
+      return tx(async (c) => {
+        const p = await patientInScope(c, id, req.staff!);
+        await c.query('insert into gap_call (patient_id, staff_id, outcome) values ($1,$2,$3)', [id, req.staff!.id, b.outcome]);
+        await audit(c, actorOf(req), 'gap.called', 'patient', p.ref, { outcome: b.outcome }, req.ip);
+        return { ok: true };
+      });
+    });
     r.post('/api/staff/orders/:id/signed', { preHandler: allow('ARZT', 'MPA') }, shippingStep('UNTERSCHRIEBEN'));
 
     // ---- Kontrollen ----
@@ -398,6 +510,24 @@ export async function staffRoutes(app: FastifyInstance) {
       });
     });
 
+    // ---- Bericht: übergangene Warnungen (monatlich; ohne Patientendaten) ----
+    r.get('/api/staff/reports/warnings', { preHandler: allow('ARZT', 'LEITUNG') }, async (req) => {
+      const { month } = parse(z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() }), req.query);
+      const m = month ?? new Date().toISOString().slice(0, 7);
+      const rows = await q(`select rule_id, count(*)::int shown, count(*) filter (where overridden)::int overridden
+          from warning_event where to_char(at at time zone 'Europe/Zurich', 'YYYY-MM') = $1 group by rule_id`, [m]);
+      const by = new Map(rows.map((r) => [r.rule_id, r]));
+      return {
+        month: m, rulesetVersion: RULESET_VERSION,
+        rules: RULES.filter((r) => r.level !== 'INFO').map((r) => {
+          const x = by.get(r.id) ?? { shown: 0, overridden: 0 };
+          const rate = x.shown ? x.overridden / x.shown : 0;
+          // Häufig übergangene Regeln werden überprüft (Warnflut vermeiden).
+          return { id: r.id, version: r.version, level: r.level, title: r.title, shown: x.shown, overridden: x.overridden, rate, review: x.shown >= 5 && rate >= 0.5 };
+        }),
+      };
+    });
+
     // ---- Betäubungsmittel-Übersicht ----
     r.get('/api/staff/btm', { preHandler: allow('ARZT', 'LEITUNG') }, async (req) => {
       const showNames = req.staff!.role === 'ARZT';
@@ -430,7 +560,7 @@ export async function staffRoutes(app: FastifyInstance) {
       const openPatients = new Set((await q(`select patient_id from rx_order where status = any($1::order_status[])`, [OPEN_STATES])).map((r) => r.patient_id));
       const gaps = meds.filter((m) => supplyDays(m) === 0).length;
       const atRisk = meds.filter((m) => supplyDays(m) <= 5 && !openPatients.has(m.patient_id)).length;
-      return { byStatus, avgHoursToDecision: t.hours, decided: t.n, lastWeek: w.n, sites, gaps, atRisk, mails: 0 };
+      return { byStatus, avgHoursToDecision: t.hours, decided: t.n, lastWeek: w.n, sites, gaps, atRisk, mails: 0, kpis: await kpis() };
     });
 
     // ---- Verwaltung ----
@@ -457,6 +587,8 @@ export async function staffRoutes(app: FastifyInstance) {
         name: z.string().trim().min(2).max(80), birthYear: z.number().int().min(1920).max(2020),
         siteId: z.string().uuid(), pharmacyId: z.string().uuid(), doctorId: z.string().uuid(),
         medication: z.string().trim().min(2).max(80), doseSchema: z.string().regex(/^\d(-\d){2,3}$/), tabletsOnHand: z.number().int().min(0).max(1000),
+        // Pausentage gemäss ärztlichem Plan (z. B. Wochenende ohne); 0 = Sonntag … 6 = Samstag.
+        pauseWeekdays: z.array(z.number().int().min(0).max(6)).max(6).optional(),
       }), req.body);
       if (req.staff!.site_ids && !req.staff!.site_ids.includes(b.siteId)) throw new HttpError(403, 'Nur am eigenen Standort', 'FORBIDDEN');
       const tpd = b.doseSchema.split('-').reduce((s, x) => s + Number(x), 0);
@@ -468,7 +600,7 @@ export async function staffRoutes(app: FastifyInstance) {
           `insert into patient (ref, name_enc, birth_year, site_id, pharmacy_id, doctor_id, last_control_at, activation_code_hash, activation_expires_at)
            values ($1,$2,$3,$4,$5,$6, now(), $7, now() + interval '14 days') returning id, ref`,
           [`P-${n}`, encrypt(b.name), b.birthYear, b.siteId, b.pharmacyId, b.doctorId, sha256(normCode(code))], c);
-        await c.query('insert into medication (patient_id, name, dose_schema, tablets_per_day, tablets_on_hand) values ($1,$2,$3,$4,$5)', [p.id, b.medication, b.doseSchema, tpd, b.tabletsOnHand]);
+        await c.query('insert into medication (patient_id, name, dose_schema, tablets_per_day, tablets_on_hand, pause_weekdays) values ($1,$2,$3,$4,$5,$6)', [p.id, b.medication, b.doseSchema, tpd, b.tabletsOnHand, [...new Set(b.pauseWeekdays ?? [])]]);
         await audit(c, actorOf(req), 'patient.created', 'patient', p.ref, {}, req.ip);
         return { id: p.id, ref: p.ref, activationCode: code };
       });

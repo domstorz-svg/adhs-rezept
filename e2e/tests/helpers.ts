@@ -1,4 +1,7 @@
-import { expect, request, type APIRequestContext, type Page } from '@playwright/test';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, request, test, type APIRequestContext, type Page } from '@playwright/test';
 
 export const PASSWORD = 'Demo-Praxis-2026';
 const H = { 'x-requested-with': 'cockpit' };
@@ -6,9 +9,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Cockpit-Anmeldung über die API (Passwort + Demo-2FA-Code). Jeder 2FA-Code gilt nur einmal, daher ggf. aufs nächste Fenster warten. */
 export async function staffApi(baseURL: string, email: string): Promise<APIRequestContext> {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     const ctx = await request.newContext({ baseURL, extraHTTPHeaders: H });
     const login = await ctx.post('/api/staff/auth/login', { data: { email, password: PASSWORD } });
+    // Anmelde-Limit (10/min pro IP) einhalten statt es zu lockern.
+    if (login.status() === 429) { await ctx.dispose(); await sleep(61_000); continue; }
     expect(login.status(), await login.text()).toBe(200);
     if ((await login.json()).next === 'MFA_SETUP') await ctx.post('/api/staff/auth/mfa/setup');
     const dc = await ctx.get('/api/staff/auth/demo-code');
@@ -23,10 +28,14 @@ export async function staffApi(baseURL: string, email: string): Promise<APIReque
 
 /** Cockpit-Anmeldung über die Oberfläche, so wie eine Testperson klickt. */
 export async function staffLogin(page: Page, who: RegExp) {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  test.setTimeout(240_000);
+  for (let attempt = 0; attempt < 4; attempt++) {
     await page.goto('/');
     await page.getByRole('button', { name: who }).click();
     await page.getByRole('button', { name: 'Weiter' }).click();
+    const limited = page.getByText('Zu viele Anfragen');
+    await expect(limited.or(page.getByRole('button', { name: /Code ohne App/ }))).toBeVisible();
+    if (await limited.isVisible()) { await sleep(61_000); continue; }
     await page.getByRole('button', { name: /Code ohne App/ }).click();
     const wait = page.getByText(/30 Sekunden warten/);
     const code = page.getByLabel('6-stelliger Code');
@@ -64,8 +73,23 @@ export async function freshPatient(baseURL: string, opts: { tablets?: number } =
   return { id: p.id, ref: p.ref, name, birthYear, code: p.activationCode };
 }
 
+// Die API erlaubt 5 Aktivierungen pro Minute und IP (Schutz vor Raten). Die Tests halten sich daran.
+// Projekte laufen in eigenen Prozessen, darum liegen die Zeitpunkte in einer Datei (wird pro Lauf mit test-results geleert).
+const SLOT_FILE = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-results', '.activations.json');
+export async function activationSlot() {
+  let list: number[] = [];
+  try { list = JSON.parse(readFileSync(SLOT_FILE, 'utf8')); } catch { /* erster Aufruf */ }
+  const now = Date.now();
+  list = list.filter((t) => now - t < 61_000);
+  if (list.length >= 4) { await sleep(61_000 - (now - list[0])); list = list.slice(1); }
+  list.push(Date.now());
+  mkdirSync(dirname(SLOT_FILE), { recursive: true });
+  writeFileSync(SLOT_FILE, JSON.stringify(list));
+}
+
 /** App aktivieren: Code → Jahrgang → PIN → PIN wiederholen. */
-export async function activateApp(page: Page, p: FreshPatient, pin = '482913') {
+export async function activateApp(page: Page, p: FreshPatient, pin = '482913', autopilot = true) {
+  await activationSlot();
   await page.goto('/app/');
   await page.getByText("Los geht's").click();
   await page.getByLabel('Aktivierungscode').fill(p.code);
@@ -75,7 +99,10 @@ export async function activateApp(page: Page, p: FreshPatient, pin = '482913') {
   await typePin(page, pin);
   await page.waitForTimeout(200);
   await typePin(page, pin);
-  await expect(page.getByText(/Dein Vorrat reicht bis|Praxis ist dran|Liegt bereit/)).toBeVisible();
+  // Einmalig: Autopilot wählen (Standard an).
+  await expect(page.getByText(/Soll die App dein Rezept/)).toBeVisible();
+  await page.getByText(autopilot ? 'Ja, so machen' : 'Lieber selbst bestellen', { exact: true }).click();
+  await expect(page.getByText(/Dein Vorrat reicht bis|Praxis ist dran|Liegt bereit|Neues Rezept/)).toBeVisible();
 }
 
 export async function typePin(page: Page, pin: string) {

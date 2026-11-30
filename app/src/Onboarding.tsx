@@ -61,7 +61,7 @@ export function Activate({ onDone }: { onDone: (token: string) => void }) {
     <View style={o.wrap}>
       {step > 0 && (
         <View style={o.head}>
-          <Pressable accessibilityRole="button" onPress={() => { setErr(null); setStep(step - 1); setPin(''); setPin2(''); }}><Text style={o.back}>‹ Zurück</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Zurück" style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => { setErr(null); setStep(step - 1); setPin(''); setPin2(''); }}><Text style={o.back}>‹ Zurück</Text></Pressable>
           <Dots total={4} at={step - 1} />
         </View>
       )}

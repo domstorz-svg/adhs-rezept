@@ -1,5 +1,5 @@
 import { expect, request, test } from '@playwright/test';
-import { staffApi, staffLogin } from './helpers';
+import { activationSlot, staffApi, staffLogin } from './helpers';
 
 // Sicherheit und Rollen in der Oberfläche. Nutzt Konten, die die anderen Tests nicht verwenden (2FA-Codes gelten nur einmal).
 test.describe('Cockpit: Rollen und Sicherheit', () => {
@@ -14,6 +14,7 @@ test.describe('Cockpit: Rollen und Sicherheit', () => {
     expect(created.status(), await created.text()).toBe(200);
     const { activationCode } = await created.json();
     const pt = await request.newContext({ baseURL });
+    await activationSlot();
     const a = await pt.post('/api/patient/activate', { data: { code: activationCode, birthYear: 1993, deviceName: 'E2E', pin: '482913' } });
     const { token } = await a.json();
     const evil = '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>';
@@ -23,7 +24,7 @@ test.describe('Cockpit: Rollen und Sicherheit', () => {
     page.on('dialog', (d) => { dialogs++; void d.dismiss(); });
     await staffLogin(page, /Weber/);
     const tabs = page.getByRole('navigation', { name: 'Cockpit-Bereiche' }).getByRole('button');
-    await expect(tabs).toHaveText([/Versand/, /Freigaben/, /Kontrollen/, /Nachrichten/, /Verwaltung/]);
+    await expect(tabs).toHaveText([/Versand/, /Droht Lücke/, /Freigaben/, /Kontrollen/, /Nachrichten/, /Verwaltung/]);
 
     // Freigaben: MPA sieht, kann aber nicht entscheiden.
     await tabs.filter({ hasText: 'Freigaben' }).click();

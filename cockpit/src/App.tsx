@@ -8,11 +8,13 @@ import { Nachrichten } from './pages/Nachrichten';
 import { Protokoll } from './pages/Protokoll';
 import { Auswertung, Btm } from './pages/Auswertung';
 import { Verwaltung } from './pages/Verwaltung';
+import { Warnbericht } from './pages/Warnbericht';
+import { Luecke } from './pages/Luecke';
 
-export type Ctx = { me: Me; toast: (t: string) => void; refreshCounts: () => void };
+export type Ctx = { me: Me; toast: (t: string) => void; refreshCounts: () => void; go: (page: PageKey) => void; pages: PageKey[] };
 
-type PageKey = 'freigabe' | 'versand' | 'recall' | 'nachrichten' | 'btm' | 'protokoll' | 'auswertung' | 'verwaltung';
-const PAGES: Record<PageKey, { label: string; count?: 'freigabe' | 'versand' | 'recall' | 'nachrichten' }> = {
+export type PageKey = 'freigabe' | 'versand' | 'recall' | 'nachrichten' | 'btm' | 'protokoll' | 'auswertung' | 'verwaltung' | 'warnungen' | 'luecke';
+export const PAGES: Record<PageKey, { label: string; count?: 'freigabe' | 'versand' | 'recall' | 'nachrichten' | 'luecke' }> = {
   freigabe: { label: 'Freigaben', count: 'freigabe' },
   versand: { label: 'Versand', count: 'versand' },
   recall: { label: 'Kontrollen', count: 'recall' },
@@ -21,11 +23,13 @@ const PAGES: Record<PageKey, { label: string; count?: 'freigabe' | 'versand' | '
   auswertung: { label: 'Auswertung' },
   protokoll: { label: 'Protokoll' },
   verwaltung: { label: 'Verwaltung' },
+  warnungen: { label: 'Warnbericht' },
+  luecke: { label: 'Droht Lücke', count: 'luecke' },
 };
 const BY_ROLE: Record<Me['role'], PageKey[]> = {
-  ARZT: ['freigabe', 'versand', 'recall', 'nachrichten', 'btm', 'protokoll'],
-  MPA: ['versand', 'freigabe', 'recall', 'nachrichten', 'verwaltung'],
-  LEITUNG: ['auswertung', 'btm', 'protokoll'],
+  ARZT: ['freigabe', 'versand', 'recall', 'nachrichten', 'btm', 'warnungen', 'protokoll'],
+  MPA: ['versand', 'luecke', 'freigabe', 'recall', 'nachrichten', 'verwaltung'],
+  LEITUNG: ['auswertung', 'btm', 'warnungen', 'protokoll'],
   ADMIN: ['verwaltung', 'protokoll'],
 };
 
@@ -80,11 +84,12 @@ export function App() {
   if (!me) return <><DemoBar /><Login notice={lostMsg} onDone={() => { setLostMsg(null); loadMe(); }} /></>;
   if (printId) return <><DemoBar /><PrintSheet id={printId} /></>;
 
-  const ctx: Ctx = { me, toast, refreshCounts };
+  const ctx: Ctx = { me, toast, refreshCounts, go: setPage, pages: BY_ROLE[me.role] };
   const logout = async () => { await post('/auth/logout').catch(() => {}); setMe(null); };
 
   return (
     <>
+      <a className="skip" href="#inhalt">Zum Inhalt springen</a>
       <DemoBar />
       <div className="shell">
         <section className="cockpit" aria-label="Praxis-Cockpit">
@@ -103,7 +108,7 @@ export function App() {
               </button>
             ))}
           </nav>
-          <div className="main">
+          <main className="main" id="inhalt" tabIndex={-1}>
             {page === 'freigabe' && <Freigaben ctx={ctx} />}
             {page === 'versand' && <Versand ctx={ctx} />}
             {page === 'recall' && <Kontrollen ctx={ctx} />}
@@ -112,7 +117,9 @@ export function App() {
             {page === 'auswertung' && <Auswertung ctx={ctx} />}
             {page === 'protokoll' && <Protokoll ctx={ctx} />}
             {page === 'verwaltung' && <Verwaltung ctx={ctx} />}
-          </div>
+            {page === 'warnungen' && <Warnbericht ctx={ctx} />}
+            {page === 'luecke' && <Luecke ctx={ctx} />}
+          </main>
         </section>
         <p className="note" style={{ color: 'rgba(255,255,255,.85)', textAlign: 'center' }}>
           Sitzung endet nach {me.idleMinutes} Minuten ohne Aktivität. Jede Aktion steht im Protokoll.

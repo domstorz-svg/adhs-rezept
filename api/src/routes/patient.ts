@@ -9,6 +9,18 @@ import { HttpError, parse } from '../http.js';
 import { requirePatient } from '../patientAuth.js';
 import { CHECKIN, CONTROL_INTERVAL_DAYS, DAY, EARLY_ORDER_DAYS, REMIND_AT_DAYS, controlDue, orderNo, supplyDays, tabletsLeft } from '../domain.js';
 import { OPEN_STATES, events, logEvent, transition } from '../orderState.js';
+import { supply } from '../supply.js';
+import { orderFlags, prepareFor, sendPrepared } from '../autopilot.js';
+import { SNOOZE, cancelPending, planFor, snooze } from '../reminders.js';
+import { isExpoToken } from '../push.js';
+import { practiceMedians, timeline } from '../forecast.js';
+import { INTAKE_TIMES, doses as planDoses, planIntake, recordIntake, today as intakeToday } from '../intake.js';
+
+/** Notfall-Knopf erscheint unter so vielen Tagen Vorrat. */
+export const EMERGENCY_BELOW_DAYS = 4;
+export const WAKE_TIMES = ['07:00', '07:30', '08:00', '08:30', '09:00', '09:30', '10:00'] as const;
+export const HOME_TIMES = ['16:00', '16:30', '17:00', '17:30', '18:00', '18:30', '19:00', '19:30', '20:00', '20:30'] as const;
+import { decJson } from '../crypto.js';
 import { normCode } from './staff.js';
 
 const pinSchema = z.string().regex(/^\d{6}$/, 'PIN muss 6 Ziffern haben');
@@ -119,31 +131,57 @@ export async function patientRoutes(app: FastifyInstance) {
 
     r.get('/api/patient/home', async (req) => {
       const pid = req.patient!.patient_id;
+      // Autopilot sofort prüfen (zusätzlich zum Job), damit die vorbereitete Bestellung beim Öffnen da ist.
+      await tx(async (c) => { await prepareFor(c, pid); await planFor(c, pid); await planIntake(c, pid); });
       const p = await one(
-        `select p.*, ph.name pharmacy, d.display_name doctor, m.id med_id, m.name med, m.dose_schema, m.tablets_per_day, m.tablets_on_hand, m.counted_at
+        `select p.*, ph.name pharmacy, d.display_name doctor, m.id med_id, m.name med, m.dose_schema, m.tablets_per_day, m.tablets_on_hand, m.counted_at, m.pause_weekdays
            from patient p join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = p.doctor_id join medication m on m.patient_id = p.id
           where p.id = $1`, [pid]);
       const o = await one('select * from rx_order where patient_id = $1 order by created_at desc limit 1', [pid]);
       const appt = await one('select starts_at, minutes, kind from appointment_slot where patient_id = $1 and starts_at > now() order by starts_at limit 1', [pid]);
       const [msgs] = await q('select count(*)::int n, count(*) filter (where not from_patient and read_at is null)::int unread from message where patient_id = $1', [pid]);
       const rem = await one('select remind_at from reminder where patient_id = $1 and not done and remind_at > now() order by remind_at limit 1', [pid]);
-      const days = supplyDays(p);
+      const sup = supply(p);
+      const days = sup.days;
       const fullName = decrypt(p.name_enc);
       return {
         firstName: fullName.split(' ')[0],
-        medication: { name: p.med, dose: p.dose_schema, tabletsPerDay: p.tablets_per_day, tabletsLeft: tabletsLeft(p) },
-        supplyDays: days, supplyUntil: new Date(Date.now() + days * DAY).toISOString(), remindAtDays: REMIND_AT_DAYS,
+        medication: { name: p.med, dose: p.dose_schema, tabletsPerDay: p.tablets_per_day, tabletsLeft: sup.tabletsLeft, pauseWeekdays: p.pause_weekdays },
+        supplyDays: days, supplyUntil: sup.until, supplyUncertainDays: sup.uncertaintyDays, remindAtDays: REMIND_AT_DAYS,
+        // Wöchentliche Mini-Frage «Stimmt es noch?» (G2: nichts merken, nur bestätigen).
+        supplyCheck: { due: sup.checkDue, tablets: sup.tabletsLeft },
         pharmacy: p.pharmacy, doctor: p.doctor,
         streakDays: Math.floor((Date.now() - new Date(p.supply_ok_since).getTime()) / DAY),
+        // «Tage gut versorgt»: fällt nie auf 0. Nach einer Lücke beginnt ein neuer Abschnitt, die Gesamtsumme bleibt.
+        care: { totalDays: p.covered_days_before + Math.floor((Date.now() - new Date(p.supply_ok_since).getTime()) / DAY), since: p.supply_ok_since, newSection: p.covered_days_before > 0 },
+        emergencyAvailable: days < EMERGENCY_BELOW_DAYS,
+        intake: await intakeToday(pool, pid),
         controlDueBy: p.last_control_at ? new Date(new Date(p.last_control_at).getTime() + CONTROL_INTERVAL_DAYS * DAY).toISOString() : null,
         controlDue: controlDue(p.last_control_at),
         nextAppointment: appt ? { at: appt.starts_at, minutes: appt.minutes, kind: appt.kind } : null,
         // Statusleiste der App liest dieselben Ereignisse wie das Cockpit (eine Wahrheit). Ohne Personennamen der Praxis.
         order: o ? { id: o.id, no: orderNo(o.no), status: o.status, months: o.approved_months ?? o.months, createdAt: o.created_at, updatedAt: o.updated_at,
-          events: (await events(pool, o.id)).map((e) => ({ state: e.to_state, at: e.at })) } : null,
+          ...(await (async () => {
+            const ev = (await events(pool, o.id)).map((e) => ({ state: e.to_state, at: e.at }));
+            return { events: ev, timeline: timeline(o.status, ev, (await practiceMedians()).hours), emergency: (o.flags as string[]).includes('NOTFALL') };
+          })()), autopilot: o.autopilot,
+          prepared: o.status === 'VORBEREITET' ? { needsCheckin: o.needs_checkin, checkin: o.needs_checkin ? null : decJson(o.checkin_enc) } : null } : null,
+        autopilot: { on: p.autopilot, days: p.autopilot_days, chosen: !!p.autopilot_chosen_at },
+        anchors: { wake: String(p.anchor_wake).slice(0, 5), home: String(p.anchor_home).slice(0, 5) },
         messages: msgs.n, unreadMessages: msgs.unread,
         reminder: rem?.remind_at ?? null,
       };
+    });
+
+    // «Stimmt es noch?» → «Ja»: der berechnete Bestand gilt als gezählt.
+    r.post('/api/patient/supply/confirm', async (req) => {
+      return tx(async (c) => {
+        const m = await one('select * from medication where patient_id = $1 for update', [req.patient!.patient_id], c);
+        const left = supply(m).tabletsLeft;
+        await c.query('update medication set tablets_on_hand = $2, counted_at = now() where id = $1', [m.id, left]);
+        await audit(c, await actorOf(req), 'supply.confirmed', 'patient', req.patient!.ref, { tabletsLeft: left }, req.ip);
+        return { ok: true, tabletsLeft: left };
+      });
     });
 
     r.post('/api/patient/supply', async (req) => {
@@ -162,32 +200,114 @@ export async function patientRoutes(app: FastifyInstance) {
       }), req.body);
       const pid = req.patient!.patient_id;
       return tx(async (c) => {
-        const open = await one(`select id from rx_order where patient_id = $1 and status = any($2::order_status[])`, [pid, OPEN_STATES], c);
+        const open = await one(`select id, status from rx_order where patient_id = $1 and status = any($2::order_status[])`, [pid, OPEN_STATES], c);
+        // Liegt eine Autopilot-Bestellung bereit, wird sie mit den geänderten Antworten gesendet («Etwas ändern»).
+        if (open?.status === 'VORBEREITET') return sendPrepared(c, pid, await actorOf(req), req.ip, { checkin: { Wirkung: b.Wirkung, Nebenwirkungen: b.Nebenwirkungen, Schlaf: b.Schlaf }, months: b.months });
         if (open) throw new HttpError(409, 'Es läuft schon eine Bestellung', 'OPEN_ORDER');
         const m = await one('select * from medication where patient_id = $1', [pid], c);
         const days = supplyDays(m);
-        const flags: string[] = [];
-        if (days > EARLY_ORDER_DAYS) flags.push('FRUEH');
-        const [{ n }] = await q(`select count(*)::int n from rx_order where patient_id = $1 and created_at > now() - interval '20 days'`, [pid], c);
-        if (n > 0) flags.push('KURZ_NACH_LETZTER');
+        const flags = await orderFlags(c, pid, days);
         const o = await one(
           `insert into rx_order (patient_id, medication_id, medication_name, dose_schema, months, checkin_enc, flags, supply_days_at_order)
            values ($1,$2,$3,$4,$5,$6,$7,$8) returning id, no`,
           [pid, m.id, m.name, m.dose_schema, b.months, encJson({ Wirkung: b.Wirkung, Nebenwirkungen: b.Nebenwirkungen, Schlaf: b.Schlaf }), JSON.stringify(flags), days], c);
         await logEvent(c, o.id, null, 'GESENDET', await actorOf(req), 'Bestellung aus der App');
+        await cancelPending(c, pid, 'Bestellt');
         await c.query(`update reminder set done = true where patient_id = $1 and kind = 'ORDER'`, [pid]);
         await audit(c, await actorOf(req), 'order.submitted', 'rx_order', orderNo(o.no), { months: b.months, flags }, req.ip);
         return { id: o.id, no: orderNo(o.no) };
       });
     });
 
+    // Notfall-Knopf («Ich brauche es schnell»): unter 4 Tagen Vorrat. Ganz oben im Cockpit, Rückruf der MPA am gleichen Tag.
+    r.post('/api/patient/orders/emergency', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req) => {
+      const pid = req.patient!.patient_id;
+      return tx(async (c) => {
+        const m = await one('select * from medication where patient_id = $1', [pid], c);
+        const days = supplyDays(m);
+        if (days >= EMERGENCY_BELOW_DAYS) throw new HttpError(409, 'Dein Vorrat reicht noch. Bestell einfach wie gewohnt.', 'NOT_EMERGENCY');
+        const open = await one(`select id, status, flags from rx_order where patient_id = $1 and status = any($2::order_status[]) for update`, [pid, OPEN_STATES], c);
+        const actor = await actorOf(req);
+        const flag = (f: string[]) => Array.from(new Set([...f, 'NOTFALL']));
+        if (open && !['VORBEREITET', 'GESENDET', 'KONTROLLE'].includes(open.status)) throw new HttpError(409, 'Dein Rezept ist schon freigegeben und unterwegs. Die Praxis weiss Bescheid.', 'ALREADY_APPROVED');
+        if (open?.status === 'VORBEREITET') {
+          await c.query('update rx_order set flags = $2, needs_checkin = false where id = $1', [open.id, JSON.stringify(flag(open.flags))]);
+          await sendPrepared(c, pid, actor, req.ip);
+          await c.query(`update rx_order set flags = (select jsonb_agg(distinct x) from jsonb_array_elements(flags || '["NOTFALL"]'::jsonb) x) where id = $1`, [open.id]);
+        } else if (open) {
+          await c.query('update rx_order set flags = $2, updated_at = now() where id = $1', [open.id, JSON.stringify(flag(open.flags))]);
+        } else {
+          const last = await one(`select checkin_enc from rx_order where patient_id = $1 and not needs_checkin and status <> 'VORBEREITET' order by created_at desc limit 1`, [pid], c);
+          const o = await one(
+            `insert into rx_order (patient_id, medication_id, medication_name, dose_schema, months, checkin_enc, flags, supply_days_at_order)
+             values ($1,$2,$3,$4,1,$5,$6,$7) returning id, no`,
+            [pid, m.id, m.name, m.dose_schema, last?.checkin_enc ?? encJson({}), JSON.stringify(['NOTFALL']), days], c);
+          await logEvent(c, o.id, null, 'GESENDET', actor, 'Notfall-Knopf');
+          await cancelPending(c, pid, 'Bestellt');
+        }
+        await audit(c, actor, 'order.emergency', 'patient', req.patient!.ref, { days }, req.ip);
+        return { ok: true };
+      });
+    });
+
+    // Tägliche Einnahme: «Genommen» oder «Heute ausgelassen». Der Vorrat zählt mit. Nichts notiert = kein Vorwurf.
+    r.post('/api/patient/intake', async (req) => {
+      const b = parse(z.object({ dose: z.union([z.literal(1), z.literal(2)]), taken: z.boolean() }), req.body);
+      return tx(async (c) => {
+        const res = await recordIntake(c, req.patient!.patient_id, b.dose, b.taken);
+        if (!res.already) await audit(c, await actorOf(req), b.taken ? 'intake.taken' : 'intake.skipped', 'patient', req.patient!.ref, { dose: b.dose }, req.ip);
+        return { ok: true, ...res };
+      });
+    });
+
+    // Einstellung: Erinnerung an/aus, Uhrzeit (Standard 07:30), optional zweite Dosis (nur wenn der Plan eine hat).
+    r.post('/api/patient/intake-settings', async (req) => {
+      const b = parse(z.object({ enabled: z.boolean(), time1: z.enum(INTAKE_TIMES), time2: z.enum(INTAKE_TIMES).nullable() }), req.body);
+      const pid = req.patient!.patient_id;
+      return tx(async (c) => {
+        const m = await one('select dose_schema, tablets_per_day from medication where patient_id = $1', [pid], c);
+        if (b.time2 && planDoses(m.dose_schema, m.tablets_per_day).length < 2) throw new HttpError(400, 'Dein Plan hat nur eine Einnahme pro Tag.', 'NO_SECOND_DOSE');
+        if (b.time2 && b.time2 <= b.time1) throw new HttpError(400, 'Die zweite Erinnerung kommt nach der ersten.', 'VALIDATION');
+        await c.query('update patient set intake_enabled = $2, intake_time1 = $3, intake_time2 = $4 where id = $1', [pid, b.enabled, b.time1, b.time2]);
+        await c.query(`update notification set cancelled_at = now(), cancel_reason = 'Einstellung geändert' where patient_id = $1 and kind = 'INTAKE' and sent_at is null and cancelled_at is null`, [pid]);
+        await planIntake(c, pid);
+        await audit(c, await actorOf(req), 'settings.intake', 'patient', req.patient!.ref, { enabled: b.enabled, time1: b.time1, time2: b.time2 }, req.ip);
+        return { ok: true };
+      });
+    });
+
+    // Autopilot: «Passt, senden» – ein Tipp, gleiche Antworten wie beim letzten Mal.
+    r.post('/api/patient/orders/current/send', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) =>
+      tx(async (c) => sendPrepared(c, req.patient!.patient_id, await actorOf(req), req.ip)));
+
+    // Einstellungen: Autopilot an/aus und Schwelle (7–14 Tage).
+    r.post('/api/patient/settings', async (req) => {
+      const b = parse(z.object({ autopilot: z.boolean(), autopilotDays: z.number().int().min(7).max(14) }), req.body);
+      const pid = req.patient!.patient_id;
+      return tx(async (c) => {
+        await c.query('update patient set autopilot = $2, autopilot_days = $3, autopilot_chosen_at = now() where id = $1', [pid, b.autopilot, b.autopilotDays]);
+        if (!b.autopilot) {
+          const d = await one(`select id from rx_order where patient_id = $1 and status = 'VORBEREITET'`, [pid], c);
+          if (d) await transition(c, d.id, 'ZURUECKGEZOGEN', await actorOf(req), { reason: 'Autopilot ausgeschaltet', ip: req.ip });
+        }
+        await audit(c, await actorOf(req), 'settings.autopilot', 'patient', req.patient!.ref, { on: b.autopilot, days: b.autopilotDays }, req.ip);
+        return { ok: true };
+      });
+    });
+
     r.post('/api/patient/orders/current/pickup', async (req) => {
       const pid = req.patient!.patient_id;
       return tx(async (c) => {
-        const o = await one(`select o.*, m.tablets_per_day, m.tablets_on_hand, m.counted_at from rx_order o join medication m on m.id = o.medication_id where o.patient_id = $1 and o.status = 'EINGETROFFEN' for update of o`, [pid], c);
+        const o = await one(`select o.*, m.tablets_per_day, m.tablets_on_hand, m.counted_at, m.pause_weekdays from rx_order o join medication m on m.id = o.medication_id where o.patient_id = $1 and o.status = 'EINGETROFFEN' for update of o`, [pid], c);
         if (!o) throw new HttpError(409, 'Nichts zum Abholen');
         const left = tabletsLeft(o);
         const added = Math.ceil(o.approved_months * 30 * o.tablets_per_day);
+        if (left === 0) {
+          // Lücke: bisherigen Abschnitt (bis zum ersten leeren Tag) zur Gesamtsumme, neuer Abschnitt ab jetzt.
+          const pt = await one('select supply_ok_since from patient where id = $1', [pid], c);
+          const section = Math.max(0, Math.floor((new Date(supply(o).emptyOn).getTime() - new Date(pt.supply_ok_since).getTime()) / DAY));
+          await c.query('update patient set covered_days_before = covered_days_before + $2 where id = $1', [pid, section]);
+        }
         await transition(c, o.id, 'ABGEGEBEN', await actorOf(req), { reason: 'Patient hat abgeholt', action: 'rx.picked_up', ip: req.ip, set: { picked_up_at: new Date() } });
         await c.query('update medication set tablets_on_hand = $2, counted_at = now() where id = $1', [o.medication_id, left + added]);
         if (left === 0) await c.query('update patient set supply_ok_since = now() where id = $1', [pid]);
@@ -206,18 +326,35 @@ export async function patientRoutes(app: FastifyInstance) {
       });
     });
 
+    // «Später» nur mit konkreten Ankern (G6), in Schweizer Zeit, nie in der Ruhezeit 21–7 Uhr.
     r.post('/api/patient/reminders', async (req) => {
-      const b = parse(z.object({ preset: z.enum(['today18', 'tomorrow08']) }), req.body);
-      // Schweizer Zeit; im MVP fest UTC+1 (Winterzeit).
-      const now = new Date();
-      const local = new Date(now.getTime() + 3600_000);
-      const at = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + (b.preset === 'tomorrow08' ? 1 : 0), b.preset === 'today18' ? 17 : 7, 0));
-      if (at < now) at.setUTCDate(at.getUTCDate() + 1);
+      const b = parse(z.object({ preset: z.enum([...SNOOZE, 'tomorrow08']) }), req.body);
+      const preset = b.preset === 'tomorrow08' ? 'tomorrow_wake' : b.preset; // ältere App-Versionen
       return tx(async (c) => {
-        await c.query(`update reminder set done = true where patient_id = $1 and kind = 'ORDER' and not done`, [req.patient!.patient_id]);
-        await c.query(`insert into reminder (patient_id, remind_at, kind) values ($1, $2, 'ORDER')`, [req.patient!.patient_id, at]);
-        return { remindAt: at.toISOString() };
+        const at = await snooze(c, req.patient!.patient_id, preset);
+        await audit(c, await actorOf(req), 'reminder.snoozed', 'patient', req.patient!.ref, { preset }, req.ip);
+        return { remindAt: at.toISOString(), preset };
       });
+    });
+
+    // Alltags-Anker für Erinnerungen (Auswahl, keine freie Uhrzeit).
+    r.post('/api/patient/anchors', async (req) => {
+      const b = parse(z.object({ wake: z.enum(WAKE_TIMES), home: z.enum(HOME_TIMES) }), req.body);
+      return tx(async (c) => {
+        await c.query('update patient set anchor_wake = $2, anchor_home = $3 where id = $1', [req.patient!.patient_id, b.wake, b.home]);
+        // Geplante, noch nicht gesendete Stufen mit den neuen Ankern neu planen.
+        await c.query(`update notification set cancelled_at = now(), cancel_reason = 'Anker geändert' where patient_id = $1 and kind = 'LADDER' and sent_at is null and cancelled_at is null`, [req.patient!.patient_id]);
+        await planFor(c, req.patient!.patient_id);
+        return { ok: true };
+      });
+    });
+
+    // Push-Token dieses Geräts (Expo). Ohne Token gibt es keine Pushs, die App funktioniert trotzdem.
+    r.post('/api/patient/push-token', async (req) => {
+      const b = parse(z.object({ token: z.string().max(250).nullable() }), req.body);
+      if (b.token !== null && !isExpoToken(b.token)) throw new HttpError(400, 'Ungültiges Token', 'VALIDATION');
+      await q('update patient_device set push_token = $2 where id = $1', [req.patient!.device_id, b.token]);
+      return { ok: true };
     });
 
     r.get('/api/patient/slots', async (req) => {

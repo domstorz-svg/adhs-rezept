@@ -1,5 +1,5 @@
 import { expect, request, test } from '@playwright/test';
-import { freshPatient, staffLogin } from './helpers';
+import { activationSlot, freshPatient, staffLogin } from './helpers';
 
 test.describe('Praxis-Cockpit', () => {
   test('Ärztin: Fokus-Modus mit Rückgängig-Fenster', async ({ page, baseURL }) => {
@@ -11,10 +11,12 @@ test.describe('Praxis-Cockpit', () => {
 
     await staffLogin(page, /Keller/);
     await expect(page.getByRole('heading', { name: 'Freigaben' })).toBeVisible();
-    // Dringendste zuerst: 2 Tabletten Vorrat liegt vorne oder gleichauf; gezielt per Liste öffnen.
-    await page.getByRole('button', { name: 'Liste' }).click();
-    await page.getByRole('button', { name: new RegExp(p.name.replace('.', '\\.')) }).click();
+    // Warteschlange nach Ampel: 2 Tabletten → Notfall, mit Grund.
+    const queue = page.getByRole('navigation', { name: 'Warteschlange' });
+    await expect(queue.locator('.qlane').first()).toContainText('Notfall');
+    await queue.getByRole('button', { name: new RegExp(p.name.replace('.', '\\.')) }).click();
     await expect(page.locator('.fname')).toHaveText(p.name);
+    await expect(page.locator('.why')).toContainText(/Vorrat reicht nur noch \d Tage?/);
 
     await page.keyboard.press('f');
     await expect(page.locator('.undo')).toContainText(`${p.name}: wird freigegeben`);
@@ -29,10 +31,65 @@ test.describe('Praxis-Cockpit', () => {
     expect(posts).toHaveLength(1);
   });
 
+  test('Ärztin: Routine-Stapel mit Einzelfreigabe pro Zeile, ⌘K und Nachricht mit N', async ({ page }) => {
+    const posts: string[] = [];
+    page.on('request', (r) => { if (r.method() === 'POST' && /\/orders\/[^/]+\/approve$/.test(r.url())) posts.push(r.url()); });
+    await staffLogin(page, /Keller/);
+    await page.getByRole('button', { name: /Routine-Stapel/ }).click();
+    const stack = page.getByRole('table', { name: 'Routine-Stapel' });
+    await expect(stack).toBeVisible(); // Demo: Tim W. und Lea H.
+    const rows = stack.locator('tbody tr');
+    const n = await rows.count();
+    expect(n).toBeGreaterThan(0);
+    // Jede Zeile einzeln: F gibt genau die gewählte Zeile frei (hier mit Rückgängig, damit die Demo-Daten bleiben).
+    const first = (await rows.first().locator('b').first().textContent())!;
+    await expect(rows.first()).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('f');
+    await expect(page.locator('.undo')).toContainText(`${first}: wird freigegeben`);
+    await expect(rows).toHaveCount(n - 1);
+    await page.keyboard.press('z');
+    await expect(rows).toHaveCount(n);
+    await page.waitForTimeout(5_500);
+    expect(posts, 'nach Rückgängig nichts gesendet').toHaveLength(0);
+    await expect(page.getByRole('button', { name: /alle freigeben/i })).toHaveCount(0);
+    // N: Nachricht ohne die Strasse zu verlassen
+    await page.keyboard.press('n');
+    await expect(page.getByRole('dialog', { name: `Nachricht an ${first}` })).toBeVisible();
+    await page.keyboard.press('Escape');
+    // Stopp (Demo: Jonas, Kontrolle über 12 Monate): F öffnet den Dialog mit Begründung statt freizugeben.
+    await page.getByRole('button', { name: 'Fokus' }).click();
+    const jonas = page.getByRole('navigation', { name: 'Warteschlange' }).getByRole('button', { name: /Jonas B\./ });
+    if (await jonas.count()) {
+      await jonas.click();
+      await expect(page.locator('.warn-box.stopp')).toContainText('Letzte Kontrolle vor über 12 Monaten');
+      await page.keyboard.press('f');
+      const dlg = page.getByRole('dialog', { name: 'Trotz Stopp freigeben' });
+      await expect(dlg).toBeVisible();
+      await expect(dlg.getByRole('button', { name: /Trotzdem freigeben/ })).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.undo')).toHaveCount(0);
+    }
+    await page.keyboard.press('ControlOrMeta+k');
+    const pal = page.getByRole('dialog', { name: 'Suchen und springen' });
+    await expect(pal).toBeVisible();
+    await pal.getByLabel('Suchen').fill('Fokus');
+    await page.keyboard.press('Enter');
+    await expect(pal).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Fokus' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   test('Praxisleitung: nur Kennzahlen, BtM pseudonymisiert, Protokoll intakt', async ({ page }) => {
     await staffLogin(page, /Meier/);
     const tabs = page.getByRole('navigation', { name: 'Cockpit-Bereiche' }).getByRole('button');
-    await expect(tabs).toHaveText(['Auswertung', 'BtM-Übersicht', 'Protokoll']);
+    await expect(tabs).toHaveText(['Auswertung', 'BtM-Übersicht', 'Warnbericht', 'Protokoll']);
+    const ns = page.getByRole('region', { name: 'Nordstern' });
+    await expect(ns).toContainText(/\d+(\.\d)? %/);
+    await expect(ns).toContainText(/Ziel (erreicht|verfehlt) · über 95 %/);
+    await expect(page.getByRole('table', { name: 'Notfälle pro Monat' })).toBeVisible();
+    await tabs.filter({ hasText: 'Warnbericht' }).click();
+    await expect(page.getByRole('heading', { name: 'Warnbericht' })).toBeVisible();
+    await expect(page.locator('table')).toContainText('Letzte Kontrolle vor über 12 Monaten');
+    await expect(page.locator('table')).not.toContainText(/Luca|Nina|Sara|Marc|Jonas|Elena/);
     await tabs.filter({ hasText: 'BtM-Übersicht' }).click();
     await expect(page.getByText('Für die Praxisleitung pseudonymisiert.')).toBeVisible();
     await expect(page.locator('table')).not.toContainText(/Luca|Nina|Sara|Marc|Jonas|Elena/);
@@ -52,9 +109,43 @@ test.describe('Praxis-Cockpit', () => {
   });
 });
 
+test.describe('Rezept-Strasse (MPA)', () => {
+  test('Sammeldruck als PDF, Scan setzt «versendet», «Droht Lücke» mit Anruf', async ({ page }) => {
+    await staffLogin(page, /Brunner/);
+    await expect(page.getByRole('heading', { name: 'Rezept-Versand' })).toBeVisible();
+    const batch = page.getByRole('button', { name: /Sammeldruck \(\d+\) als PDF/ });
+    // Freigegebene Rezepte am Standort A gibt es nach dem Fokus-Test oben (oder aus früheren Läufen).
+    if (await batch.isEnabled()) {
+      const [dl] = await Promise.all([page.waitForEvent('download'), batch.click()]);
+      expect(dl.suggestedFilename()).toBe('btm-sammeldruck.pdf');
+      const row = page.locator('tbody tr').filter({ hasText: 'Gedruckt' }).first();
+      await expect(row).toBeVisible();
+      const no = (await row.locator('td.mono').first().textContent())!.trim();
+      const scan = page.getByLabel('Scan: Strichcode oder Formularnummer');
+      await scan.fill(no);
+      await scan.press('Enter');
+      await expect(page.getByText(`Gewählt: ${no}`, { exact: false })).toBeVisible();
+      await scan.fill('ZH 0481 7001');
+      await scan.press('Enter');
+      await expect(page.getByRole('status').filter({ hasText: 'versendet mit Formular ZH 0481 7001' })).toBeVisible();
+    }
+    // Druckrand bleibt pro Arbeitsplatz gespeichert
+    await page.getByRole('button', { name: 'links/rechts plus 0,5 mm' }).click();
+    await expect(page.getByRole('group', { name: 'Druckrand links/rechts' })).toContainText('0.5 mm');
+    await page.getByRole('button', { name: 'links/rechts minus 0,5 mm' }).click();
+
+    await page.getByRole('navigation', { name: 'Cockpit-Bereiche' }).getByRole('button', { name: /Droht Lücke/ }).click();
+    const ben = page.getByRole('article', { name: 'Ben K.' });
+    await expect(ben).toBeVisible(); // Demo: 2 Tage Vorrat, keine Bestellung
+    await ben.getByRole('button', { name: 'Nicht erreicht' }).click();
+    await expect(ben.getByText(/Letzter Anruf: .*nicht erreicht/)).toBeVisible();
+  });
+});
+
 /** Bestellung als Patient über die API (Aktivierung + Bestellung), ohne Oberfläche. */
 async function placeOrder(baseURL: string, p: { code: string; birthYear: number }) {
   const ctx = await request.newContext({ baseURL });
+  await activationSlot();
   const a = await ctx.post('/api/patient/activate', { data: { code: p.code, birthYear: p.birthYear, deviceName: 'E2E', pin: '482913' } });
   expect(a.status(), await a.text()).toBe(200);
   const { token } = await a.json();

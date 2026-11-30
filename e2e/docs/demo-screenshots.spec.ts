@@ -48,7 +48,10 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await typePin(app, '2913');
   await app.waitForTimeout(300);
   await typePin(app, '482913');
-  await expect(app.getByText(/Dein Vorrat reicht bis|Praxis ist dran|Liegt bereit/)).toBeVisible();
+  await expect(app.getByText(/Soll die App dein Rezept/)).toBeVisible();
+  await shot(app, 'app-03b-autopilot');
+  await app.getByText('Ja, so machen', { exact: true }).click();
+  await expect(app.getByText(/Dein Vorrat reicht bis/)).toBeVisible();
   await app.waitForTimeout(400);
   await shot(app, 'app-04-heute');
 
@@ -83,16 +86,29 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   // 5) Ärztin: Fokus-Freigabe
   const doc = await cockpit(browser, /Keller/);
   await expect(doc.getByRole('heading', { name: 'Freigaben' })).toBeVisible();
-  await doc.getByRole('button', { name: 'Liste' }).click();
-  await expect(doc.locator('.list')).toBeVisible();
-  await shot(doc, 'cockpit-02-freigaben-liste');
-  await doc.getByRole('button', { name: /Mia S\./ }).first().click();
+  await doc.getByRole('button', { name: /Routine-Stapel/ }).click();
+  await expect(doc.getByRole('table', { name: 'Routine-Stapel' })).toBeVisible();
+  await shot(doc, 'cockpit-02-routine-stapel');
+  await doc.getByRole('button', { name: 'Fokus' }).click();
+  await doc.getByRole('navigation', { name: 'Warteschlange' }).getByRole('button', { name: /Mia S\./ }).first().click();
   await expect(doc.locator('.fname')).toHaveText(name);
   await shot(doc, 'cockpit-03-fokus');
+  await doc.keyboard.press('ControlOrMeta+k');
+  await doc.getByRole('combobox', { name: 'Suchen', exact: true }).fill('Lea');
+  await shot(doc, 'cockpit-03b-suchen');
+  await doc.keyboard.press('Escape');
   await doc.keyboard.press('f');
   await expect(doc.locator('.undo')).toBeVisible();
   await shot(doc, 'cockpit-04-rueckgaengig');
   await expect(doc.getByRole('status').filter({ hasText: `${name}: freigegeben` })).toBeVisible({ timeout: 10_000 });
+  // Stopp-Warnung (Jonas): F öffnet den Begründungs-Dialog
+  await doc.getByRole('navigation', { name: 'Warteschlange' }).getByRole('button', { name: /Jonas B\./ }).click();
+  await expect(doc.locator('.warn-box.stopp')).toBeVisible();
+  await shot(doc, 'cockpit-04b-stopp');
+  await doc.keyboard.press('f');
+  await expect(doc.getByRole('dialog', { name: 'Trotz Stopp freigeben' })).toBeVisible();
+  await shot(doc, 'cockpit-04c-stopp-begruendung');
+  await doc.keyboard.press('Escape');
   await doc.getByRole('button', { name: /Kontrollen/ }).click();
   await expect(doc.getByRole('heading', { name: 'Kontrollen' })).toBeVisible();
   await shot(doc, 'cockpit-05-kontrollen');
@@ -103,7 +119,7 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await mpa.getByRole('button', { name: /^Versand/ }).click();
   const row = mpa.locator('tr', { hasText: name }).first();
   await expect(row).toBeVisible();
-  await shot(mpa, 'cockpit-06-versand');
+  await shot(mpa, 'cockpit-06-versand', true);
   const [print] = await Promise.all([mpa.context().waitForEvent('page'), row.getByRole('button', { name: 'Drucken' }).click()]);
   await expect(print.getByRole('heading', { name: /Vorlage/ })).toBeVisible();
   await shot(print, 'cockpit-07-druckvorlage');
@@ -119,6 +135,13 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await expect(mpa.getByRole('heading', { name: 'Verwaltung' })).toBeVisible();
   await shot(mpa, 'cockpit-08-verwaltung');
   await mpa.context().close();
+  // «Droht Lücke» an Standort A (Ben K., 2 Tage, ohne Bestellung)
+  const br = await cockpit(browser, /Brunner/);
+  await br.getByRole('navigation', { name: 'Cockpit-Bereiche' }).getByRole('button', { name: /Droht Lücke/ }).click();
+  await expect(br.getByRole('article', { name: 'Ben K.' })).toBeVisible();
+  await br.getByText('Anruf-Skript').click();
+  await shot(br, 'cockpit-06b-droht-luecke');
+  await br.context().close();
 
   // 7) App: abholen
   await app.reload();
@@ -136,8 +159,72 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await shot(app, 'app-12-nachrichten');
   await app.getByRole('tab', { name: /Ich/ }).click();
   await expect(app.getByText('Angemeldete Geräte')).toBeVisible();
-  await shot(app, 'app-13-ich');
+  await shot(app, 'app-13-ich', true);
+  // Tägliche Einnahme einschalten und auf «Heute» notieren
+  await app.getByText('Einschalten', { exact: true }).last().click();
+  await expect(app.getByText(/Eine kurze Erinnerung, ohne Medikamentenname/)).toBeVisible();
+  await app.getByRole('tab', { name: /Heute/ }).click();
+  await expect(app.getByText('Genommen', { exact: true })).toBeVisible();
+  await shot(app, 'app-14-einnahme');
   await appCtx.close();
+
+  // Autopilot: Luca hat 9 Tage Vorrat und einen früheren Check-in → fertig vorbereitet, ein Tipp.
+  const luCtx = await browser.newContext({ ...phone, locale: 'de-CH', timezoneId: 'Europe/Zurich', reducedMotion: 'reduce' });
+  const lu = await luCtx.newPage();
+  await lu.goto('/app/');
+  await lu.getByText("Los geht's").click();
+  await lu.getByLabel('Aktivierungscode').fill('DEMO-LUCA');
+  await lu.getByText('Weiter').click();
+  await lu.getByLabel('Jahrgang').fill('1991');
+  await lu.getByText('Weiter').click();
+  await typePin(lu, '482913');
+  await lu.waitForTimeout(300);
+  await typePin(lu, '482913');
+  await lu.getByText('Ja, so machen', { exact: true }).click();
+  await expect(lu.getByText('Passt, senden')).toBeVisible();
+  await shot(lu, 'app-04d-autopilot-bereit');
+  await luCtx.close();
+
+  // Notfall-Knopf: Noah P. (2 Tage Vorrat), neu angelegt durch die MPA
+  const nr = await rossi.post('/api/staff/patients', { data: { name: 'Noah P.', birthYear: 1993, siteId: meta.sites[0].id, pharmacyId: meta.pharmacies[1].id, doctorId: keller.id, medication: 'Lisdexamfetamin 30 mg', doseSchema: '1-0-0', tabletsOnHand: 2 } });
+  const noahCode = (await nr.json()).activationCode;
+  const noCtx = await browser.newContext({ ...phone, locale: 'de-CH', timezoneId: 'Europe/Zurich', reducedMotion: 'reduce' });
+  const no = await noCtx.newPage();
+  await no.goto('/app/');
+  await no.getByText("Los geht's").click();
+  await no.getByLabel('Aktivierungscode').fill(noahCode);
+  await no.getByText('Weiter').click();
+  await no.getByLabel('Jahrgang').fill('1993');
+  await no.getByText('Weiter').click();
+  await typePin(no, '482913');
+  await no.waitForTimeout(300);
+  await typePin(no, '482913');
+  await no.getByText('Ja, so machen', { exact: true }).click();
+  await expect(no.getByRole('button', { name: /Ich habe fast nichts mehr/ })).toBeVisible();
+  await shot(no, 'app-04e-notfall', true);
+  await no.getByRole('button', { name: /Ich habe fast nichts mehr/ }).click();
+  await expect(no.getByText(/ruft dich heute zurück\. Sie sagt dir/)).toBeVisible();
+  await shot(no, 'app-04f-notfall-gesendet');
+  await noCtx.close();
+
+  // Wöchentliche Mini-Frage: Elena (Demo-Code) hat seit 8 Tagen nicht gezählt.
+  const elCtx = await browser.newContext({ ...phone, locale: 'de-CH', timezoneId: 'Europe/Zurich', reducedMotion: 'reduce' });
+  const el = await elCtx.newPage();
+  await el.goto('/app/');
+  await el.getByText("Los geht's").click();
+  await el.getByLabel('Aktivierungscode').fill('DEMO-ELENA');
+  await el.getByText('Weiter').click();
+  await el.getByLabel('Jahrgang').fill('2001');
+  await el.getByText('Weiter').click();
+  await typePin(el, '482913');
+  await el.waitForTimeout(300);
+  await typePin(el, '482913');
+  await el.getByText('Ja, so machen', { exact: true }).click();
+  await expect(el.getByText(/Stimmt es noch\?/)).toBeVisible();
+  await shot(el, 'app-04b-stimmt-es-noch', true);
+  await el.getByText('Korrigieren', { exact: true }).click();
+  await shot(el, 'app-04c-korrigieren', true);
+  await elCtx.close();
 
   // 8) Praxisleitung und Admin
   const lead = await cockpit(browser, /Meier/);
@@ -146,6 +233,9 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await lead.getByRole('button', { name: 'BtM-Übersicht' }).click();
   await expect(lead.getByText('Für die Praxisleitung pseudonymisiert.')).toBeVisible();
   await shot(lead, 'cockpit-10-btm');
+  await lead.getByRole('button', { name: 'Warnbericht' }).click();
+  await expect(lead.getByRole('heading', { name: 'Warnbericht' })).toBeVisible();
+  await shot(lead, 'cockpit-10b-warnbericht');
   await lead.getByRole('button', { name: 'Protokoll' }).click();
   await expect(lead.getByText(/Hash-Kette geprüft/)).toBeVisible();
   await shot(lead, 'cockpit-11-protokoll');

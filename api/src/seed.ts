@@ -42,21 +42,29 @@ export async function seed() {
     await staff('admin@demo.example', 'IT-Admin', 'ADMIN');
 
     let ref = 1000;
-    const patient = async (o: { name: string; born: number; site: string; pharmacy: string; doctor: string; med: string; dose: string; supply: number; control: number; streak: number; code?: string }) => {
+    const patient = async (o: { name: string; born: number; site: string; pharmacy: string; doctor: string; med: string; dose: string; supply: number; control: number; streak: number; code?: string; pauses?: number[]; countedDaysAgo?: number; before?: number }) => {
       const tpd = o.dose.split('-').reduce((s, x) => s + Number(x), 0);
       const p = (await q(
-        `insert into patient (ref, name_enc, birth_year, site_id, pharmacy_id, doctor_id, last_control_at, supply_ok_since, activation_code_hash, activation_expires_at)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
-        [`P-${++ref}`, encrypt(o.name), o.born, o.site, o.pharmacy, o.doctor, ago(o.control), ago(o.streak), o.code ? sha256(normCode(o.code)) : null, o.code ? new Date(Date.now() + 60 * DAY) : null], c))[0].id;
-      const m = (await q('insert into medication (patient_id, name, dose_schema, tablets_per_day, tablets_on_hand) values ($1,$2,$3,$4,$5) returning id', [p, o.med, o.dose, tpd, o.supply * tpd], c))[0].id;
+        `insert into patient (ref, name_enc, birth_year, site_id, pharmacy_id, doctor_id, last_control_at, supply_ok_since, activation_code_hash, activation_expires_at, covered_days_before)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
+        [`P-${++ref}`, encrypt(o.name), o.born, o.site, o.pharmacy, o.doctor, ago(o.control), ago(o.streak), o.code ? sha256(normCode(o.code)) : null, o.code ? new Date(Date.now() + 60 * DAY) : null, o.before ?? 0], c))[0].id;
+      // Zuletzt gezählt vor countedDaysAgo Tagen: Bestand so, dass heute «supply» Tage übrig sind.
+      const ago_ = o.countedDaysAgo ?? 0;
+      const m = (await q('insert into medication (patient_id, name, dose_schema, tablets_per_day, tablets_on_hand, pause_weekdays, counted_at) values ($1,$2,$3,$4,$5,$6,$7) returning id', [p, o.med, o.dose, tpd, (o.supply + ago_) * tpd, o.pauses ?? [], ago(ago_)], c))[0].id;
       return { p, m, med: o.med, dose: o.dose };
     };
     const luca = await patient({ name: 'Luca M.', born: 1991, site: A, pharmacy: see, doctor: keller, med: 'Methylphenidat ret. 36 mg', dose: '1-0-0', supply: 9, control: 74, streak: 214, code: DEMO_CODES.luca });
-    const nina = await patient({ name: 'Nina R.', born: 1987, site: A, pharmacy: bahnhof, doctor: keller, med: 'Lisdexamfetamin 50 mg', dose: '1-0-0', supply: 3, control: 41, streak: 120 });
-    const jonas = await patient({ name: 'Jonas B.', born: 1999, site: B, pharmacy: dorf, doctor: keller, med: 'Methylphenidat 10 mg', dose: '1-1-0', supply: 6, control: 196, streak: 60 });
+    const nina = await patient({ name: 'Nina R.', born: 1987, site: A, pharmacy: bahnhof, doctor: keller, med: 'Lisdexamfetamin 50 mg', dose: '1-0-0', supply: 3, control: 41, streak: 120, before: 300 }); // hatte vor 4 Monaten eine Lücke: «Neuer Abschnitt»
+    const jonas = await patient({ name: 'Jonas B.', born: 1999, site: B, pharmacy: dorf, doctor: keller, med: 'Methylphenidat 10 mg', dose: '1-1-0', supply: 6, control: 400, streak: 60 }); // Kontrolle über 12 Monate: Stopp
     const sara = await patient({ name: 'Sara K.', born: 1979, site: C, pharmacy: seestr, doctor: keller, med: 'Methylphenidat ret. 54 mg', dose: '1-0-0', supply: 12, control: 28, streak: 400 });
-    const marc = await patient({ name: 'Marc T.', born: 1994, site: A, pharmacy: see, doctor: keller, med: 'Lisdexamfetamin 30 mg', dose: '1-0-0', supply: 5, control: 88, streak: 95 });
-    const elena = await patient({ name: 'Elena F.', born: 2001, site: B, pharmacy: rot, doctor: huber, med: 'Methylphenidat ret. 27 mg', dose: '1-0-0', supply: 20, control: 205, streak: 30, code: DEMO_CODES.elena });
+    const marc = await patient({ name: 'Marc T.', born: 1994, site: A, pharmacy: see, doctor: keller, med: 'Lisdexamfetamin 30 mg', dose: '1-0-0', supply: 5, control: 88, streak: 95, pauses: [0, 6] }); // Wochenende ohne
+    const elena = await patient({ name: 'Elena F.', born: 2001, site: B, pharmacy: rot, doctor: huber, med: 'Methylphenidat ret. 27 mg', dose: '1-0-0', supply: 20, control: 205, streak: 30, code: DEMO_CODES.elena, countedDaysAgo: 8 }); // zeigt «Stimmt es noch?»
+
+    // Zwei Routine-Fälle für den Routine-Stapel: gleiches Medikament wie zuletzt, Check-in unauffällig, Kontrolle nicht fällig.
+    const tim = await patient({ name: 'Tim W.', born: 1989, site: A, pharmacy: see, doctor: keller, med: 'Methylphenidat ret. 18 mg', dose: '1-0-0', supply: 9, control: 60, streak: 300 });
+    // Droht Lücke: 2 Tage Vorrat, keine Bestellung, keine App → die MPA ruft an.
+    await patient({ name: 'Ben K.', born: 1985, site: A, pharmacy: see, doctor: keller, med: 'Methylphenidat ret. 27 mg', dose: '1-0-0', supply: 2, control: 90, streak: 120 });
+    const lea = await patient({ name: 'Lea H.', born: 1996, site: A, pharmacy: bahnhof, doctor: keller, med: 'Lisdexamfetamin 40 mg', dose: '1-0-0', supply: 11, control: 30, streak: 150 });
 
     const order = async (x: { no: number; pt: any; at: number; status: State; checkin: object; months: number; supplyAt: number; decided?: number; form?: string; shipped?: number; ready?: number; picked?: number; flags?: string[] }) => {
       await c.query(
@@ -96,7 +104,11 @@ export async function seed() {
     await order({ no: 2038, pt: nina, at: 0.1, status: 'GESENDET', checkin: good, months: 1, supplyAt: 3 });
     await order({ no: 2039, pt: jonas, at: 0.4, status: 'GESENDET', checkin: { Wirkung: 'mittel', Nebenwirkungen: 'weniger Appetit', Schlaf: 'mittel' }, months: 1, supplyAt: 6 });
     await order({ no: 2040, pt: marc, at: 0.9, status: 'GESENDET', checkin: good, months: 3, supplyAt: 6 });
-    await c.query(`select setval('order_no', 2040)`);
+    await order({ no: 2030, pt: tim, at: 31, status: 'ABGEGEBEN', checkin: good, months: 1, supplyAt: 9, decided: 30.9, form: 'ZH 0481 2262', shipped: 30.5, ready: 29, picked: 29 });
+    await order({ no: 2031, pt: lea, at: 29, status: 'ABGEGEBEN', checkin: good, months: 1, supplyAt: 11, decided: 28.9, form: 'ZH 0481 2263', shipped: 28.5, ready: 27, picked: 27 });
+    await order({ no: 2041, pt: tim, at: 0.3, status: 'GESENDET', checkin: good, months: 1, supplyAt: 9 });
+    await order({ no: 2042, pt: lea, at: 0.2, status: 'GESENDET', checkin: good, months: 1, supplyAt: 11 });
+    await c.query(`select setval('order_no', 2042)`);
 
     // Freie Video-Kontrollen der nächsten zwei Wochen (Schweizer Zeit = UTC+1)
     for (const doc of [keller, huber]) {

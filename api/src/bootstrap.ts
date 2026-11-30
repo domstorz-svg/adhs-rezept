@@ -5,6 +5,7 @@ import { pool } from './db.js';
 import { migrate } from './migrate.js';
 import { seed } from './seed.js';
 import { buildApp } from './server.js';
+import { startJobs } from './jobs.js';
 
 const mode = process.env.DEMO_SEED ?? 'if-empty';
 
@@ -35,3 +36,4 @@ if (config.demoMode && (mode === 'always' || (mode === 'if-empty' && (await isEm
 
 const app = await buildApp();
 await app.listen({ port: config.port, host: '0.0.0.0' });
+startJobs(app.log);

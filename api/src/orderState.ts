@@ -5,6 +5,10 @@ import { audit, type Actor } from './audit.js';
 import { one, q, type Q } from './db.js';
 import { HttpError } from './http.js';
 import { orderNo } from './domain.js';
+import { cancelPending, notifyStatus } from './reminders.js';
+
+/** Statuswechsel, die der Patient per (neutralem) Push erfährt: Handlung nötig oder Sorge genommen. */
+const PUSH_ON: readonly string[] = ['FREIGEGEBEN', 'KONTROLLE', 'EINGETROFFEN', 'ABGELEHNT'];
 
 export const STATES = [
   'VORBEREITET', 'GESENDET', 'KONTROLLE', 'FREIGEGEBEN', 'GEDRUCKT', 'UNTERSCHRIEBEN', 'VERSENDET',
@@ -36,7 +40,7 @@ export const SHIPPING_STATES: readonly State[] = ['FREIGEGEBEN', 'GEDRUCKT', 'UN
 export const canTransition = (from: State, to: State) => TRANSITIONS[from].includes(to);
 
 /** Spalten, die ein Übergang zusätzlich setzen darf (Werte als Parameter, Namen nur aus dieser Liste). */
-const SETTABLE = ['approved_months', 'decided_by', 'decided_at', 'reject_reason_enc', 'rx_form_no', 'shipped_by', 'shipped_at', 'ready_at', 'picked_up_at', 'printed_by', 'printed_at', 'signed_by', 'signed_at', 'flags'] as const;
+const SETTABLE = ['decision_ms', 'decision_lane', 'approved_months', 'decided_by', 'decided_at', 'reject_reason_enc', 'rx_form_no', 'shipped_by', 'shipped_at', 'ready_at', 'picked_up_at', 'printed_by', 'printed_at', 'signed_by', 'signed_at', 'flags'] as const;
 type Settable = (typeof SETTABLE)[number];
 
 export type TransitionOpts = {
@@ -65,6 +69,10 @@ export async function transition(c: Q, orderId: string, to: State, actor: Actor,
     `update rx_order set status = $2, updated_at = now()${final ? ', closed_at = now()' : ''}${cols.map((k, i) => `, ${k} = $${i + 3}`).join('')} where id = $1`,
     [orderId, to, ...cols.map((k) => (k === 'flags' ? JSON.stringify(set[k]) : set[k]))]);
   await logEvent(c, orderId, o.status, to, actor, opts.reason);
+  // Erinnerungs-Leiter endet mit der Bestellung; Statuswechsel mit Handlung oder Entlastung lösen einen neutralen Push aus.
+  const pid = (await one<{ patient_id: string }>('select patient_id from rx_order where id = $1', [orderId], c))!.patient_id;
+  if (to === 'GESENDET') await cancelPending(c, pid, 'Bestellt');
+  if (PUSH_ON.includes(to)) await notifyStatus(c, pid);
   await audit(c, actor, opts.action ?? `order.${to.toLowerCase()}`, 'rx_order', orderNo(o.no), { from: o.status, to, reason: opts.reason, ...(opts.details ?? {}) }, opts.ip);
   return { from: o.status, to, no: o.no };
 }
@@ -84,7 +92,7 @@ export async function events(c: Q, orderId: string) {
 export async function expireStale(c: Q, now = new Date()) {
   const rows = await q<{ id: string; status: State }>(
     `select id, status from rx_order
-      where (status = 'VORBEREITET' and created_at < $1::timestamptz - interval '48 hours')
+      where (status = 'VORBEREITET' and not autopilot and created_at < $1::timestamptz - interval '48 hours')
          or (status = 'KONTROLLE' and updated_at < $1::timestamptz - interval '30 days')`, [now], c);
   for (const r of rows) {
     await transition(c, r.id, 'VERFALLEN', { type: 'SYSTEM', label: 'Zeitablauf' }, {

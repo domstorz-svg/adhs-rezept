@@ -107,6 +107,9 @@ Bekannte Restrisiken (vor Pilot klären):
 - **Personal ohne Standort** (Ärztin/MPA) sieht keine fremden Patienten statt alle.
 - **Fremde Bestellungen** liefern 404 statt 403.
 - **TRUST_PROXY=true** bleibt möglich, warnt aber; empfohlen ist die Proxy-IP.
+- **Formular-Layout**: Die Feldpositionen im Sammeldruck (`api/src/printBatch.ts`, `FORM`) sind ein Platzhalter. Das echte amtliche Formular lag nicht vor; vor dem Einsatz mit einem Original abgleichen. Der Strichcode trägt nur die Bestellnummer, keine Patientendaten.
+- **Einnahme-Erinnerung** (PR 11) ist standardmässig aus; die Person schaltet sie unter «Ich» ein. Tägliche Pushs sind persönlicher als die Bestell-Erinnerung, deshalb kein Opt-out-Standard.
+- **Push**: Standard `PUSH_PROVIDER=log` (nichts verlässt den Server). Der Expo-Versand ist eingebaut, aber nur mit ausdrücklicher Einstellung aktiv, weil er Dienste ausserhalb der Schweiz nutzt.
 - **Design**: Der klickbare Prototyp war von dieser Umgebung aus nicht erreichbar. Der Feinschliff folgt den Farben, Schriften und Mustern, die bereits aus dem Prototyp im Code stehen (tiefes Grün, warmes Gelb, Lexend/Outfit, «Du bist dran / Praxis ist dran», Tablettenreihe, Fokus-Karte), und gängigen ADHS-Prinzipien (Fehler verhindern, Zeit sichtbar machen, keine Beschämung, wenig Reize). Abgleich mit dem Prototyp bitte noch von Hand.
 - **Demo-Datenbank** wurde für die neuen Demo-Konten zurückgesetzt (nur Demo-Daten).
 
@@ -125,6 +128,38 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 | PR | Inhalt | Stand |
 |---|---|---|
 | 1 | Bestellkern als Zustandsmaschine | fertig: 12 Zustände, Übergangstabelle in Code und Datenbank (Trigger), Ereignisse mit Person/Zeit/Grund, Hash-Protokoll, Verfall nach 48 h/30 Tagen, Zurückziehen durch Patient, Rezept-Strasse drucken → unterschreiben → versenden |
+| 2 | Vorrats-Engine | fertig: Einzeldosen und Pausentage, Schweizer Zeit inkl. Zeitumstellung, ehrliche Unsicherheit («etwa»), wöchentliche Mini-Frage mit Plus/Minus |
+| 3 | Autopilot | fertig: einmalige Wahl nach der Aktivierung (Standard an, 7–14 Tage, Standard 10), vorbereitete Bestellung mit letztem Check-in, «Passt, senden», «Etwas ändern», Einstellungen unter «Ich», Job alle 10 Min., 72 h Pause nach Zurückziehen/Ablehnung |
+| 4 | Erinnerungs-Leiter | fertig: Stufen −10/−7/−5/−2 an Ankern, Europe/Zurich, Ruhezeit 21–7, max. 1 pro Tag, Ende bei Bestellung, «Später» nur mit Ankern, Push ohne Inhalt (Expo; Demo: nur Protokoll), Status-Pushs, App lädt bei Push statt alle 8 s |
+| 5 | Cockpit Fokus-Strasse | fertig: Ampel Notfall > Auffälligkeit > Routine mit «Warum steht das oben?», Routine-Stapel mit Einzel-F pro Zeile, Tasten F/K/N/→/Z, ⌘K, Position gemerkt, Zeit pro Entscheidung gespeichert (mit Spur) |
+| 6 | Warnstufen als Regeltabelle | fertig: Stopp/Achtung/Info, eine Regel pro Datei mit Version (`api/src/rules/`), Regelwerk-Version im Protokoll, Stopp nur mit verschlüsselter Begründung, Bericht «übergangene Warnungen» pro Monat (Ärztin, Leitung) |
+| 7 | Rezept-Strasse | fertig: Sammeldruck als PDF (Formularseiten mit Code-128-Strichcode, Begleitliste pro Apotheke, Druckrand einstellbar), Scan von Strichcode und Formularnummer setzt «versendet», «Droht Lücke» mit Anruf-Skript und Ergebnis |
+| 8 | App: Status, Notfall, Mikrotexte | fertig: Statusleiste mit Zeitstempeln und Prognose aus Median-Durchlaufzeiten (inkl. Verzögerungshinweis), Notfall-Knopf unter 4 Tagen, «Tage gut versorgt» ohne Rückfall auf 0, Mikrotexte gemäss Konzept, Ausgang ohne Verbindung, Entwurf 48 h; Rate-Limit nur für die API |
+| 9 | Leitungs-Kennzahlen | fertig: Nordstern PDC (30/90 Tage, Ziel > 95 %, Tage ohne Medikament), Durchlaufzeit gesendet→bereit, Anteil Autopilot, Notfälle pro Monat, Zeit pro Routine-Freigabe, Vorrat bei Bestellung; Ziel erreicht/verfehlt als Text |
+| 10 | Barrierefreiheit (WCAG 2.2 AA) | fertig: axe-core-Prüfung aller App-Bildschirme und Cockpit-Bereiche inkl. Dialoge, Touch-Ziele ≥ 48 px in der App (≥ 24 px Cockpit), Screenreader-Namen und -Rollen, dekorative Zeichen versteckt, Kontraste nachgeschärft, Cockpit-Schrift in rem (folgt der Browser-Einstellung, 200 % ohne seitliches Scrollen), Sprunglink, «Bewegung reduzieren» geprüft |
+| 11 (Zusatz) | Tägliche Einnahme-Erinnerung | fertig: Uhrzeit wählbar (Standard 07:30), optional zweite Dosis (nur wenn der Plan eine hat), Push «Guten Morgen ☀️ Kurz an dich denken» ohne Medikament, «Genommen» zählt den Vorrat mit (auch früher eingenommen, ohne Doppelzählung), «Heute ausgelassen» neutral, nichts notiert = kein Vorwurf, Ruhezeit 21–7, Europe/Zurich, eigener Sender ohne Tageslimit der Leiter |
+
+### Stand der Umsetzung (30.11.2026, früh)
+
+| PR | Stand | Offen |
+|---|---|---|
+| 1 Bestellkern | 100 % | – |
+| 2 Vorrats-Engine | 100 % | – |
+| 3 Autopilot | 95 % | Erinnerung an jeden Monatsbezug bei 3-Monats-Rezepten |
+| 4 Erinnerungs-Leiter | 90 % | echter Push-Versand braucht ein EAS-Projekt und `PUSH_PROVIDER=expo`; Stufe 4 (Vertrauensperson) ist Horizont 2 |
+| 5 Fokus-Strasse | 100 % | – |
+| 6 Warnstufen | 100 % | – |
+| 7 Rezept-Strasse | 90 % | Feldpositionen mit echtem amtlichem Formular abgleichen |
+| 8 App-Status, Notfall, Mikrotexte | 100 % | – |
+| 9 Leitungs-Kennzahlen | 95 % | PDC wird genauer mit Apotheken-Rückmeldung «abgegeben» (H2) |
+| 10 Barrierefreiheit | 85 % | Prüfung mit echten Screenreadern und mit Betroffenen (G14) |
+| 11 Einnahme-Erinnerung (Zusatz) | 100 % | – |
+
+**Umsetzungsauftrag inkl. Zusatz: rund 95 %.** Tests: 167 API-Tests und 21 Playwright-Tests grün (inkl. WCAG-2.2-AA-Prüfung), Screenshots in `docs/DEMO.md` auf frischer Demo erzeugt.
+
+**Pilot-Reife: geschätzt 70 %** (vorher 60 %). Laut Konzept nur nach Rückfrage und deshalb nicht angefangen: Passkeys, Trennung Identitäts-/Gesundheitsdatenbank, Schlüsselrotation, Apotheken-Rückmeldelink per HIN, KIS über FHIR. Dazu kommen Hosting in der Schweiz, externer Pentest und DSFA.
+
+Reihenfolge zum Mergen: #1 → #2 → … → #11 (gestapelt, jeder PR baut auf dem vorherigen auf). Die CI läuft erst, wenn die Workflow-Datei aktiviert ist (siehe oben).
 
 ## Zusammenfassung Nachtarbeit (29./30.11.2026)
 
@@ -164,6 +199,6 @@ Stand 29.11.2026:
 Nächste Schritte:
 
 1. **Hosting für Testpersonen**: Schweizer Anbieter (z. B. Infomaniak, Exoscale), HTTPS, `SECURE_COOKIES=true`, `TRUST_PROXY=<Proxy-IP>`, eigener `DATA_KEY`.
-2. **Push-Mitteilungen** ohne Inhalt (Expo Notifications) statt Abfragen alle 8 s; Erinnerungen (`reminder`) per Job verschicken.
+2. **Push-Versand einschalten**: EAS-Projekt anlegen (`extra.eas.projectId`), `PUSH_PROVIDER=expo` und `EXPO_ACCESS_TOKEN` setzen. Achtung: Expo und APNs/FCM laufen nicht in der Schweiz; der Inhalt ist deshalb immer neutral. Vor dem Pilot klären, ob das genügt.
 3. Sicherheit vor Pilot: Key-Rotation, Trennung Identitäts-/Gesundheitsdatenbank, Passkeys, externer Pentest, DSFA.
-4. Zeitzone: Erinnerungen rechnen fest mit UTC+1 (`api/src/routes/patient.ts`), auf Europe/Zurich umstellen.
+4. ~~Zeitzone~~: erledigt in PR 2 und 4 (Europe/Zurich).

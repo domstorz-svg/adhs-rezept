@@ -1,20 +1,14 @@
+import { supply, type MedInput } from './supply.js';
+
 export const DAY = 86_400_000;
 export const CONTROL_INTERVAL_DAYS = 180;
 export const EARLY_ORDER_DAYS = 14; // Bestellung mit mehr Vorrat gilt als «früh»
 export const REMIND_AT_DAYS = 10;
 
 
-export function supplyDays(m: { tablets_on_hand: number; tablets_per_day: number; counted_at: Date | string }, now = Date.now()) {
-  const elapsed = Math.max(0, (now - new Date(m.counted_at).getTime()) / DAY);
-  const left = m.tablets_on_hand - m.tablets_per_day * elapsed;
-  // Angebrochene Tagesdosis zählt noch als vorhanden (ganze Tabletten).
-  return Math.max(0, Math.floor(Math.ceil(left - 1e-9) / m.tablets_per_day));
-}
-
-export function tabletsLeft(m: { tablets_on_hand: number; tablets_per_day: number; counted_at: Date | string }, now = Date.now()) {
-  const elapsed = Math.max(0, (now - new Date(m.counted_at).getTime()) / DAY);
-  return Math.max(0, Math.round(m.tablets_on_hand - m.tablets_per_day * elapsed));
-}
+// Vorrat rechnet die Vorrats-Engine (supply.ts): Dosierplan mit Einzeldosen, Pausentage, Schweizer Zeit.
+export const supplyDays = (m: MedInput, now = Date.now()) => supply(m, now).days;
+export const tabletsLeft = (m: MedInput, now = Date.now()) => supply(m, now).tabletsLeft;
 
 export function controlDue(lastControl: Date | string | null, now = Date.now()) {
   if (!lastControl) return true;

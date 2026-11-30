@@ -67,7 +67,8 @@ export async function buildApp() {
     referrerPolicy: { policy: 'no-referrer' },
   });
   await app.register(cookie);
-  await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+  // Rate-Limit nur für die API; statische Dateien (Cockpit, App-Vorschau) sind öffentlich und würden das Kontingent sonst aufbrauchen.
+  await app.register(rateLimit, { max: 300, timeWindow: '1 minute', allowList: (req) => !req.url.startsWith('/api/') });
 
   // CSRF: jede ändernde Anfrage ans Cockpit (auch Login/2FA/Logout) braucht den eigenen Header.
   app.addHook('onRequest', async (req) => {
