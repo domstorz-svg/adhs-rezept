@@ -48,7 +48,7 @@ test('ganzer Ablauf', async () => {
 
   r = await app.inject({ url: '/api/patient/home', headers: P });
   assert.equal(r.json().supplyDays, 9);
-  assert.equal(r.json().order.status, 'ABGEHOLT');
+  assert.equal(r.json().order.status, 'ABGEGEBEN');
 
   r = await app.inject({ method: 'POST', url: '/api/patient/orders', headers: P, payload: { Wirkung: 'gut', Nebenwirkungen: 'keine', Schlaf: 'gut', months: 1 } });
   assert.equal(r.statusCode, 200, r.body);
@@ -85,6 +85,12 @@ test('ganzer Ablauf', async () => {
   assert.equal(r.statusCode, 409, 'nicht doppelt');
 
   r = await app.inject({ method: 'POST', url: `/api/staff/orders/${orderId}/ship`, headers: { cookie: mpa, ...H }, payload: { formNo: 'ZH 0481 9999' } });
+  assert.equal(r.statusCode, 409, 'erst drucken und unterschreiben');
+  for (const step of ['printed', 'signed']) {
+    r = await app.inject({ method: 'POST', url: `/api/staff/orders/${orderId}/${step}`, headers: { cookie: mpa, ...H } });
+    assert.equal(r.statusCode, 200, r.body);
+  }
+  r = await app.inject({ method: 'POST', url: `/api/staff/orders/${orderId}/ship`, headers: { cookie: mpa, ...H }, payload: { formNo: 'ZH 0481 9999' } });
   assert.equal(r.statusCode, 200, r.body);
   r = await app.inject({ method: 'POST', url: `/api/staff/orders/${orderId}/ready`, headers: { cookie: mpa, ...H } });
   assert.equal(r.statusCode, 200);
@@ -92,6 +98,8 @@ test('ganzer Ablauf', async () => {
   assert.equal(r.statusCode, 200);
   r = await app.inject({ url: '/api/patient/home', headers: P });
   assert.equal(r.json().supplyDays, 39);
+  assert.deepEqual(r.json().order.events.map((e: any) => e.state),
+    ['GESENDET', 'FREIGEGEBEN', 'GEDRUCKT', 'UNTERSCHRIEBEN', 'VERSENDET', 'EINGETROFFEN', 'ABGEGEBEN'], 'App liest dieselben Ereignisse');
 
   // Leitung sieht Kennzahlen, aber keine Freigabe-Liste
   const leitung = await staffLogin('leitung@demo.example');

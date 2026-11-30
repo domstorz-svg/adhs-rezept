@@ -80,7 +80,7 @@ export function Pills({ days, low }: { days: number; low: boolean }) {
 }
 
 // Gesendet ist mit dem Absenden erledigt, danach ist die Ärztin dran.
-const POS: Record<string, number> = { EINGEGANGEN: 1, FREIGEGEBEN: 2, VERSENDET: 2, BEREIT: 3 };
+const POS: Record<string, number> = { VORBEREITET: 0, GESENDET: 1, FREIGEGEBEN: 2, GEDRUCKT: 2, UNTERSCHRIEBEN: 2, VERSENDET: 2, EINGETROFFEN: 3 };
 const NAMES = ['Gesendet', 'Ärztin', 'Unterwegs', 'Bereit'];
 export function Track({ status }: { status: string }) {
   const i = POS[status] ?? 1;

@@ -92,7 +92,7 @@ Patienten-App: Code `DEMO-LUCA` + Jahrgang `1991` (Luca M.) oder `DEMO-ELENA` + 
 - **Fachliche Prüfungen**: eine offene Bestellung pro Patient, Warnung bei früher Bestellung (>14 Tage Vorrat) oder <20 Tagen seit letzter, 3 Monate nur mit bestätigter Begründung, Kontrolle fällig nach 180 Tagen.
 - HTTP: Helmet (CSP nur `'self'`, HSTS bei HTTPS, no-referrer), Rate-Limits, `Cache-Control: no-store`, Schriften selbst gehostet (keine Google-Requests), ungültige IDs → 404.
 - **Demo-Modus** (Demo-Konten, 2FA-Code ohne App) ist mit `NODE_ENV=production` aus, ausser `DEMO_MODE=true` ist ausdrücklich gesetzt.
-- **Tests**: `api/test/security.test.ts` prüft Rollen, Datenminimierung, Sitzungsablauf, 2FA-Replay und -Sperre, CSRF, Patienten-Isolation, PIN-/Code-Sperren, Verschlüsselung, Protokoll und Header. `api/test/roles.test.ts` prüft alle 26 Cockpit-Routen gegen alle 4 Rollen, Admin ohne Gesundheitsdaten und ohne Konto-Übernahme, mehrere Standorte, Kontodeaktivierung, Höchstdauer der Sitzung, App-Sitzungen, Demo-Schalter und `TRUST_PROXY`. E2E: HTML in Nachrichten wird nur als Text gezeigt, Header, CSRF, Abmelden.
+- **Tests**: `api/test/security.test.ts` prüft Rollen, Datenminimierung, Sitzungsablauf, 2FA-Replay und -Sperre, CSRF, Patienten-Isolation, PIN-/Code-Sperren, Verschlüsselung, Protokoll und Header. `api/test/roles.test.ts` prüft alle Cockpit-Routen gegen alle 4 Rollen, Admin ohne Gesundheitsdaten und ohne Konto-Übernahme, mehrere Standorte, Kontodeaktivierung, Höchstdauer der Sitzung, App-Sitzungen, Demo-Schalter und `TRUST_PROXY`. E2E: HTML in Nachrichten wird nur als Text gezeigt, Header, CSRF, Abmelden.
 
 Bekannte Restrisiken (vor Pilot klären):
 
@@ -117,6 +117,14 @@ api/      Fastify + pg, SQL-Migrationen (api/migrations), Seed, Tests (api/test)
 cockpit/  Vite + React, Seiten in cockpit/src/pages
 app/      Expo (SDK 58), src/Onboarding.tsx (Aktivierung/PIN), src/Main.tsx (Heute, Bestellen, Termine, Nachrichten, Ich)
 ```
+
+## Umsetzung «Nie wieder leer» (Konzept Version 2)
+
+Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je ein PR, gestapelt: PR 2 baut auf PR 1 auf usw. Bitte in dieser Reihenfolge mergen.
+
+| PR | Inhalt | Stand |
+|---|---|---|
+| 1 | Bestellkern als Zustandsmaschine | fertig: 12 Zustände, Übergangstabelle in Code und Datenbank (Trigger), Ereignisse mit Person/Zeit/Grund, Hash-Protokoll, Verfall nach 48 h/30 Tagen, Zurückziehen durch Patient, Rezept-Strasse drucken → unterschreiben → versenden |
 
 ## Zusammenfassung Nachtarbeit (29./30.11.2026)
 

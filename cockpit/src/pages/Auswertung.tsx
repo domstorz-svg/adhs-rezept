@@ -16,7 +16,7 @@ export function Auswertung({ ctx }: { ctx: Ctx }) {
       <div className="kpis">
         <div className="kpi"><b>{data.lastWeek}</b><span>Bestellungen letzte 7 Tage</span></div>
         <div className="kpi"><b>{data.avgHoursToDecision ?? '–'} h</b><span>Ø bis zur Entscheidung</span></div>
-        <div className="kpi"><b>{n('EINGEGANGEN')}</b><span>warten auf Freigabe</span></div>
+        <div className="kpi"><b>{n('GESENDET')}</b><span>warten auf Freigabe</span></div>
         <div className="kpi"><b>{data.atRisk}</b><span>≤ 5 Tage Vorrat, ohne Bestellung</span></div>
         <div className="kpi"><b>{data.gaps}</b><span>Versorgungslücken (0 Tage)</span></div>
         <div className="kpi"><b>{data.mails}</b><span>Bestell-Mails im Postfach</span></div>

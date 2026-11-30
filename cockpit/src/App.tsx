@@ -68,7 +68,7 @@ export function App() {
   }, [me, refreshCounts]);
 
   useEffect(() => {
-    const h = (e: Event) => { setLostMsg((e as CustomEvent).detail); setMe(null); };
+    const h = (e: Event) => { setLostMsg((m) => m ?? (e as CustomEvent).detail); setMe(null); };
     window.addEventListener('session-lost', h);
     return () => window.removeEventListener('session-lost', h);
   }, []);
@@ -148,7 +148,9 @@ function IdleWarning({ minutes }: { minutes: number }) {
       if (remaining <= 0 && !ended.current) {
         ended.current = true;
         const detail = `Du wurdest nach ${minutes} Minuten ohne Aktivität abgemeldet. Bitte neu anmelden.`;
-        void post('/auth/logout').catch(() => {}).finally(() => window.dispatchEvent(new CustomEvent('session-lost', { detail })));
+        // Zuerst die Erklärung zeigen, dann abmelden (die erste Meldung gewinnt, spätere 401 der Abfragen überschreiben sie nicht).
+        window.dispatchEvent(new CustomEvent('session-lost', { detail }));
+        void post('/auth/logout').catch(() => {});
       }
     }, 1000);
     return () => { evts.forEach((e) => window.removeEventListener(e, onInput)); window.clearInterval(t); };

@@ -71,7 +71,7 @@ function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; r
   const pickup = async () => { try { await api('/orders/current/pickup', {}); onPicked(); } catch (e) { toast((e as ApiError).message); } };
 
   let card;
-  if (!o || o.status === 'ABGEHOLT' || o.status === 'ABGELEHNT') {
+  if (!o || ['ABGEGEBEN', 'ABGELEHNT', 'ZURUECKGEZOGEN', 'VERFALLEN', 'VORBEREITET'].includes(o.status)) {
     card = (
       <Card>
         <Whose you={low} label={low ? 'Du bist dran' : 'Alles im Lot'} />
@@ -99,7 +99,7 @@ function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; r
         <Slots reload={reload} toast={toast} compact />
       </Card>
     );
-  } else if (o.status === 'BEREIT') {
+  } else if (o.status === 'EINGETROFFEN') {
     card = (
       <Card>
         <Whose you />
@@ -109,7 +109,7 @@ function HomeTab({ home, reload, go, onStart, onPicked, toast }: { home: Home; r
       </Card>
     );
   } else {
-    const txt: Record<string, string> = { EINGEGANGEN: 'Deine Ärztin schaut sich die Bestellung an.', FREIGEGEBEN: 'Freigegeben. Das Rezept wird unterschrieben.', VERSENDET: 'Das Rezept ist unterwegs zu deiner Apotheke.' };
+    const txt: Record<string, string> = { GESENDET: 'Deine Ärztin schaut sich die Bestellung an.', FREIGEGEBEN: 'Freigegeben. Das Rezept wird gedruckt.', GEDRUCKT: 'Freigegeben. Das Rezept wird unterschrieben.', UNTERSCHRIEBEN: 'Unterschrieben. Das Rezept geht heute an die Apotheke.', VERSENDET: 'Das Rezept ist unterwegs zu deiner Apotheke.' };
     card = (
       <Card>
         <Whose you={false} />

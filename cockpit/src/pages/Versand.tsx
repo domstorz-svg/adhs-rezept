@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { api, ApiError, fmtDate, fmtDT, post } from '../api';
 import { useLoad, type Ctx } from '../App';
 
-type Row = { id: string; no: string; status: 'FREIGEGEBEN' | 'VERSENDET' | 'BEREIT'; patient: { ref: string; name: string }; medication: string; dose: string; months: number; pharmacy: string; pharmacyHin: string; doctor: string; decidedAt: string; formNo: string | null; shippedAt: string | null };
+type Row = { id: string; no: string; status: 'FREIGEGEBEN' | 'GEDRUCKT' | 'UNTERSCHRIEBEN' | 'VERSENDET' | 'EINGETROFFEN'; patient: { ref: string; name: string }; medication: string; dose: string; months: number; pharmacy: string; pharmacyHin: string; doctor: string; decidedAt: string; formNo: string | null; shippedAt: string | null };
 
 export const statusPill = (s: string) => ({
-  EINGEGANGEN: <span className="pill p-new">Neu</span>, KONTROLLE: <span className="pill p-warn">Kontrolle verlangt</span>,
-  FREIGEGEBEN: <span className="pill p-ok">Freigegeben</span>, VERSENDET: <span className="pill p-neutral">Unterwegs</span>,
-  BEREIT: <span className="pill p-ok">Liegt bereit</span>, ABGELEHNT: <span className="pill p-crit">Abgelehnt</span>, ABGEHOLT: <span className="pill p-neutral">Abgeholt</span>,
+  VORBEREITET: <span className="pill p-neutral">Entwurf</span>, GESENDET: <span className="pill p-new">Neu</span>, KONTROLLE: <span className="pill p-warn">Kontrolle verlangt</span>,
+  FREIGEGEBEN: <span className="pill p-ok">Freigegeben</span>, GEDRUCKT: <span className="pill p-neutral">Gedruckt</span>, UNTERSCHRIEBEN: <span className="pill p-ok">Unterschrieben</span>,
+  VERSENDET: <span className="pill p-neutral">Unterwegs</span>, EINGETROFFEN: <span className="pill p-ok">Liegt bereit</span>, ABGEGEBEN: <span className="pill p-neutral">Abgeholt</span>,
+  ABGELEHNT: <span className="pill p-crit">Abgelehnt</span>, ZURUECKGEZOGEN: <span className="pill p-neutral">Zurückgezogen</span>, VERFALLEN: <span className="pill p-neutral">Verfallen</span>,
 }[s] ?? <span className="pill p-neutral">{s}</span>);
 
 export function Versand({ ctx }: { ctx: Ctx }) {
@@ -23,6 +24,16 @@ export function Versand({ ctx }: { ctx: Ctx }) {
       ctx.toast(`Versendet. HIN-Vorankündigung an ${r.pharmacy} (simuliert), Patient sieht «Unterwegs».`);
       reload(); ctx.refreshCounts();
     } catch (e) { ctx.toast((e as ApiError).status === 400 ? 'Bitte die Formular-Nummer des BtM-Rezepts eintragen.' : (e as ApiError).message); }
+  };
+  const step = async (r: Row, path: 'printed' | 'signed') => {
+    try { await post(`/orders/${r.id}/${path}`); reload(); ctx.refreshCounts(); }
+    catch (e) { ctx.toast((e as ApiError).message); }
+  };
+  const print = async (r: Row) => {
+    // Erst den Zustand setzen, dann die Vorlage öffnen; das Fenster vorher öffnen, damit der Popup-Blocker nicht greift.
+    const w = window.open(`/#print/${r.id}`, '_blank', 'noopener');
+    if (r.status === 'FREIGEGEBEN') await step(r, 'printed');
+    void w;
   };
   const ready = async (r: Row) => {
     try { await post(`/orders/${r.id}/ready`); ctx.toast('Patient sieht jetzt: liegt bereit.'); reload(); ctx.refreshCounts(); }
@@ -45,23 +56,27 @@ export function Versand({ ctx }: { ctx: Ctx }) {
               <td><span className="rmeta">{r.doctor}<br />{fmtDT(r.decidedAt)}</span></td>
               <td>{statusPill(r.status)}{r.formNo && <><br /><span className="mono rmeta">{r.formNo}</span></>}</td>
               <td>
-                {r.status === 'FREIGEGEBEN' && (
+                {/* Ein Schritt pro Zeile, immer nur der nächste (G1): drucken → unterschreiben → versenden. */}
+                {r.status === 'FREIGEGEBEN' && <button className="sbtn" onClick={() => print(r)}>Drucken</button>}
+                {r.status === 'GEDRUCKT' && (
                   <div className="inline">
-                    <button className="sbtn ghost" onClick={() => window.open(`/#print/${r.id}`, '_blank', 'noopener')}>Drucken</button>
-                    {isMpa && <>
-                      <input aria-label="Formular-Nummer" placeholder="z. B. ZH 0481 2201" value={formNo[r.id] ?? ''} onChange={(e) => setFormNo({ ...formNo, [r.id]: e.target.value })} />
-                      <button className="sbtn" onClick={() => ship(r)} disabled={!formOk(r.id)} title={formOk(r.id) ? undefined : 'Zuerst die Nummer des BtM-Formulars eintragen'}>Versendet</button>
-                    </>}
+                    <button className="sbtn" onClick={() => step(r, 'signed')}>Unterschrieben</button>
+                    <button className="sbtn quiet" onClick={() => print(r)}>Nochmals drucken</button>
                   </div>
                 )}
-                {r.status === 'VERSENDET' && (isMpa ? <button className="sbtn ghost" onClick={() => ready(r)}>Apotheke meldet: bereit</button> : <span className="rmeta">seit {fmtDate(r.shippedAt)}</span>)}
-                {r.status === 'BEREIT' && <span className="rmeta">wartet auf Abholung</span>}
+                {r.status === 'UNTERSCHRIEBEN' && (isMpa ? (
+                  <div className="inline">
+                    <input aria-label="Formular-Nummer" placeholder="z. B. ZH 0481 2201" value={formNo[r.id] ?? ''} onChange={(e) => setFormNo({ ...formNo, [r.id]: e.target.value })} />
+                    <button className="sbtn" onClick={() => ship(r)} disabled={!formOk(r.id)} title={formOk(r.id) ? undefined : 'Zuerst die Nummer des BtM-Formulars eintragen'}>Versendet</button>
+                  </div>) : <span className="rmeta">MPA versendet</span>)}
+                {r.status === 'VERSENDET' && (isMpa ? <button className="sbtn ghost" onClick={() => ready(r)}>Apotheke meldet: eingetroffen</button> : <span className="rmeta">seit {fmtDate(r.shippedAt)}</span>)}
+                {r.status === 'EINGETROFFEN' && <span className="rmeta">wartet auf Abholung</span>}
               </td>
             </tr>))}
           </tbody>
         </table></div>
       )}
-      <p className="note">«Versendet» schickt der Apotheke eine HIN-Vorankündigung mit der Rezeptnummer und dem Patienten einen Push. In dieser Demo wird beides nur protokolliert. «Apotheke meldet: bereit» macht im echten Betrieb die Apotheke selbst.</p>
+      <p className="note">«Versendet» schickt der Apotheke eine HIN-Vorankündigung mit der Rezeptnummer und dem Patienten einen Push. In dieser Demo wird beides nur protokolliert. «Apotheke meldet: eingetroffen» macht im echten Betrieb die Apotheke selbst. Jeder Schritt steht mit Person und Zeit im Protokoll.</p>
       {!isMpa && <p className="note">Versenden kann nur die MPA.</p>}
     </>
   );

@@ -10,6 +10,7 @@ import { audit, verifyChain, type Actor } from '../audit.js';
 import { HttpError, parse } from '../http.js';
 import { allow, COOKIE, loadSession, requireStaff, setSessionCookie, type Role, type StaffUser } from '../staffAuth.js';
 import { CHECKIN_OK, controlDue, daysSince, orderNo, supplyDays } from '../domain.js';
+import { OPEN_STATES, SHIPPING_STATES, transition } from '../orderState.js';
 
 const actorOf = (req: FastifyRequest): Actor => ({ type: 'STAFF', id: req.staff!.id, label: `${req.staff!.display_name} (${roleLabel[req.staff!.role]})` });
 export const roleLabel: Record<Role, string> = { ARZT: 'Ärztin/Arzt', MPA: 'MPA', LEITUNG: 'Praxisleitung', ADMIN: 'Admin' };
@@ -33,7 +34,7 @@ async function orderForDecision(c: any, id: string, u: StaffUser) {
   const o = await one(`select o.*, p.doctor_id, p.name_enc from rx_order o join patient p on p.id = o.patient_id where o.id = $1 and ${inScope(2)} for update of o`, [id, ...scopeParams(u)], c);
   if (!o) throw new HttpError(404, 'Bestellung nicht gefunden');
   if (o.doctor_id !== u.id) throw new HttpError(403, 'Nur die verschreibende Ärztin kann entscheiden', 'NOT_PRESCRIBER');
-  if (o.status !== 'EINGEGANGEN') throw new HttpError(409, 'Bestellung wurde bereits bearbeitet', 'CONFLICT');
+  // Ob der Status die Entscheidung zulässt, prüft die Zustandsmaschine (transition).
   return o;
 }
 
@@ -191,8 +192,8 @@ export async function staffRoutes(app: FastifyInstance) {
     r.get('/api/staff/overview', async (req) => {
       const u = req.staff!;
       const sc = scopeParams(u);
-      const [f] = await q(`select count(*)::int n from rx_order o join patient p on p.id = o.patient_id where o.status = 'EINGEGANGEN' and ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...sc]);
-      const [v] = await q(`select count(*)::int n from rx_order o join patient p on p.id = o.patient_id where o.status in ('FREIGEGEBEN','VERSENDET') and ${inScope(1)}`, sc);
+      const [f] = await q(`select count(*)::int n from rx_order o join patient p on p.id = o.patient_id where o.status = 'GESENDET' and ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...sc]);
+      const [v] = await q(`select count(*)::int n from rx_order o join patient p on p.id = o.patient_id where o.status = any($3::order_status[]) and ${inScope(1)}`, [...sc, SHIPPING_STATES]);
       const pts = await q(`select p.last_control_at from patient p where ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...sc]);
       const [m] = await q(`select count(*)::int n from message m join patient p on p.id = m.patient_id where m.from_patient and m.read_at is null and ${inScope(1)}`, sc);
       return { freigabe: f.n, versand: v.n, recall: pts.filter((p) => controlDue(p.last_control_at)).length, nachrichten: m.n };
@@ -208,7 +209,7 @@ export async function staffRoutes(app: FastifyInstance) {
                 (select min(a.starts_at) from appointment_slot a where a.patient_id = o.patient_id and a.starts_at > now()) next_appointment
            from rx_order o join patient p on p.id = o.patient_id join site s on s.id = p.site_id
            join pharmacy ph on ph.id = p.pharmacy_id join medication m on m.id = o.medication_id join staff_user d on d.id = p.doctor_id
-          where o.status = 'EINGEGANGEN' and ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...scopeParams(u)]);
+          where o.status = 'GESENDET' and ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...scopeParams(u)]);
       const list = rows.map((o) => {
         const checkin = decJson(o.checkin_enc);
         return {
@@ -231,8 +232,11 @@ export async function staffRoutes(app: FastifyInstance) {
       if (b.months === 3 && !b.justified) throw new HttpError(400, 'Für 3 Monate muss die Begründung in der Krankengeschichte bestätigt sein', 'JUSTIFICATION');
       return tx(async (c) => {
         const o = await orderForDecision(c, id, req.staff!);
-        await c.query(`update rx_order set status = 'FREIGEGEBEN', approved_months = $2, decided_by = $3, decided_at = now(), updated_at = now() where id = $1`, [id, b.months, req.staff!.id]);
-        await audit(c, actorOf(req), 'order.approved', 'rx_order', orderNo(o.no), { months: b.months, requested: o.months, justified: !!b.justified }, req.ip);
+        await transition(c, id, 'FREIGEGEBEN', actorOf(req), {
+          reason: 'Ärztliche Freigabe', action: 'order.approved', ip: req.ip,
+          details: { months: b.months, requested: o.months, justified: !!b.justified },
+          set: { approved_months: b.months, decided_by: req.staff!.id, decided_at: new Date() },
+        });
         return { ok: true };
       });
     });
@@ -241,9 +245,11 @@ export async function staffRoutes(app: FastifyInstance) {
       const { id } = req.params as { id: string };
       return tx(async (c) => {
         const o = await orderForDecision(c, id, req.staff!);
-        await c.query(`update rx_order set status = 'KONTROLLE', decided_by = $2, decided_at = now(), updated_at = now() where id = $1`, [id, req.staff!.id]);
+        await transition(c, id, 'KONTROLLE', actorOf(req), {
+          reason: 'Kontrolle vor dem nächsten Rezept', action: 'order.control_requested', ip: req.ip,
+          set: { decided_by: req.staff!.id, decided_at: new Date() },
+        });
         await sendPracticeMessage(c, o.patient_id, req.staff!.id, 'Bevor wir das nächste Rezept ausstellen, möchten wir dich kurz sehen. Wähle in der App einen Termin für eine Video-Kontrolle.');
-        await audit(c, actorOf(req), 'order.control_requested', 'rx_order', orderNo(o.no), {}, req.ip);
         return { ok: true };
       });
     });
@@ -253,9 +259,12 @@ export async function staffRoutes(app: FastifyInstance) {
       const b = parse(z.object({ reason: z.string().trim().min(3).max(1000) }), req.body);
       return tx(async (c) => {
         const o = await orderForDecision(c, id, req.staff!);
-        await c.query(`update rx_order set status = 'ABGELEHNT', reject_reason_enc = $2, decided_by = $3, decided_at = now(), updated_at = now() where id = $1`, [id, encrypt(b.reason), req.staff!.id]);
+        // Der Freitext ist Gesundheitsdatum: nur verschlüsselt in der Bestellung, nie im Ereignis oder Protokoll.
+        await transition(c, id, 'ABGELEHNT', actorOf(req), {
+          reason: 'Ärztliche Ablehnung (Begründung als Nachricht)', action: 'order.rejected', ip: req.ip,
+          set: { reject_reason_enc: encrypt(b.reason), decided_by: req.staff!.id, decided_at: new Date() },
+        });
         await sendPracticeMessage(c, o.patient_id, req.staff!.id, b.reason);
-        await audit(c, actorOf(req), 'order.rejected', 'rx_order', orderNo(o.no), {}, req.ip);
         return { ok: true };
       });
     });
@@ -265,8 +274,8 @@ export async function staffRoutes(app: FastifyInstance) {
       const rows = await q(
         `select o.*, p.ref, p.name_enc, ph.name pharmacy, ph.hin_address, d.display_name doctor
            from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = o.decided_by
-          where (o.status in ('FREIGEGEBEN','VERSENDET') or (o.status = 'BEREIT' and o.ready_at > now() - interval '3 days')) and ${inScope(1)}
-          order by o.status, o.decided_at`, scopeParams(req.staff!));
+          where (o.status = any($3::order_status[]) or (o.status = 'EINGETROFFEN' and o.ready_at > now() - interval '3 days')) and ${inScope(1)}
+          order by o.status, o.decided_at`, [...scopeParams(req.staff!), SHIPPING_STATES]);
       return rows.map((o) => ({ id: o.id, no: orderNo(o.no), status: o.status, patient: { ref: o.ref, name: name(o.name_enc) }, medication: o.medication_name, dose: o.dose_schema, months: o.approved_months, pharmacy: o.pharmacy, pharmacyHin: o.hin_address, doctor: o.doctor, decidedAt: o.decided_at, formNo: o.rx_form_no, shippedAt: o.shipped_at }));
     });
 
@@ -276,7 +285,7 @@ export async function staffRoutes(app: FastifyInstance) {
         `select o.*, p.ref, p.name_enc, p.birth_year, ph.name pharmacy, ph.city pharmacy_city, d.display_name doctor, m.tablets_per_day
            from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id
            join staff_user d on d.id = o.decided_by join medication m on m.id = o.medication_id
-          where o.id = $1 and o.status in ('FREIGEGEBEN','VERSENDET','BEREIT') and ${inScope(2)}`, [id, ...scopeParams(req.staff!)]);
+          where o.id = $1 and o.status in ('FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN') and ${inScope(2)}`, [id, ...scopeParams(req.staff!)]);
       if (!o) throw new HttpError(404, 'Nicht gefunden');
       await tx((c) => audit(c, actorOf(req), 'rx.print_viewed', 'rx_order', orderNo(o.no), {}, req.ip));
       const days = o.approved_months * 30;
@@ -289,9 +298,11 @@ export async function staffRoutes(app: FastifyInstance) {
       return tx(async (c) => {
         const o = await one(`select o.*, ph.name pharmacy, ph.hin_address from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id where o.id = $1 and ${inScope(2)} for update of o`, [id, ...scopeParams(req.staff!)], c);
         if (!o) throw new HttpError(404, 'Nicht gefunden');
-        if (o.status !== 'FREIGEGEBEN') throw new HttpError(409, 'Nur freigegebene Bestellungen können versendet werden');
-        await c.query(`update rx_order set status = 'VERSENDET', rx_form_no = $2, shipped_by = $3, shipped_at = now(), updated_at = now() where id = $1`, [id, b.formNo, req.staff!.id]);
-        await audit(c, actorOf(req), 'rx.shipped', 'rx_order', orderNo(o.no), { formNo: b.formNo, pharmacy: o.pharmacy, hinNotice: `simuliert an ${o.hin_address}` }, req.ip);
+        await transition(c, id, 'VERSENDET', actorOf(req), {
+          reason: 'Original an die Apotheke', action: 'rx.shipped', ip: req.ip,
+          details: { formNo: b.formNo, pharmacy: o.pharmacy, hinNotice: `simuliert an ${o.hin_address}` },
+          set: { rx_form_no: b.formNo, shipped_by: req.staff!.id, shipped_at: new Date() },
+        });
         return { ok: true };
       });
     });
@@ -302,12 +313,27 @@ export async function staffRoutes(app: FastifyInstance) {
       return tx(async (c) => {
         const o = await one(`select o.*, ph.name pharmacy from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id where o.id = $1 and ${inScope(2)} for update of o`, [id, ...scopeParams(req.staff!)], c);
         if (!o) throw new HttpError(404, 'Nicht gefunden');
-        if (o.status !== 'VERSENDET') throw new HttpError(409, 'Nur versendete Rezepte können als bereit gemeldet werden');
-        await c.query(`update rx_order set status = 'BEREIT', ready_at = now(), updated_at = now() where id = $1`, [id]);
-        await audit(c, { type: 'PHARMACY', label: `${o.pharmacy} (simuliert durch ${req.staff!.display_name})` }, 'rx.ready_for_pickup', 'rx_order', orderNo(o.no), {}, req.ip);
+        await transition(c, id, 'EINGETROFFEN', { type: 'PHARMACY', label: `${o.pharmacy} (simuliert durch ${req.staff!.display_name})` }, {
+          reason: 'Apotheke meldet: eingetroffen', action: 'rx.ready_for_pickup', ip: req.ip, set: { ready_at: new Date() },
+        });
         return { ok: true };
       });
     });
+
+    // Gedruckt und unterschrieben: Schritte der Rezept-Strasse zwischen Freigabe und Versand.
+    const shippingStep = (to: 'GEDRUCKT' | 'UNTERSCHRIEBEN') => async (req: FastifyRequest) => {
+      const { id } = req.params as { id: string };
+      return tx(async (c) => {
+        const o = await one(`select o.id from rx_order o join patient p on p.id = o.patient_id where o.id = $1 and ${inScope(2)} for update of o`, [id, ...scopeParams(req.staff!)], c);
+        if (!o) throw new HttpError(404, 'Nicht gefunden');
+        await transition(c, id, to, actorOf(req), to === 'GEDRUCKT'
+          ? { reason: 'Formular gedruckt', action: 'rx.printed', ip: req.ip, set: { printed_by: req.staff!.id, printed_at: new Date() } }
+          : { reason: 'Original von der Ärztin unterschrieben', action: 'rx.signed', ip: req.ip, set: { signed_by: req.staff!.id, signed_at: new Date() } });
+        return { ok: true };
+      });
+    };
+    r.post('/api/staff/orders/:id/printed', { preHandler: allow('ARZT', 'MPA') }, shippingStep('GEDRUCKT'));
+    r.post('/api/staff/orders/:id/signed', { preHandler: allow('ARZT', 'MPA') }, shippingStep('UNTERSCHRIEBEN'));
 
     // ---- Kontrollen ----
     r.get('/api/staff/recall', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
@@ -401,7 +427,7 @@ export async function staffRoutes(app: FastifyInstance) {
       const [w] = await q(`select count(*)::int n from rx_order where created_at > now() - interval '7 days'`);
       const sites = await q(`select s.name, count(o.id)::int orders, count(distinct p.id)::int patients from site s left join patient p on p.site_id = s.id left join rx_order o on o.patient_id = p.id group by s.name order by s.name`);
       const meds = await q('select m.*, p.ref from medication m join patient p on p.id = m.patient_id');
-      const openPatients = new Set((await q(`select patient_id from rx_order where status in ('EINGEGANGEN','KONTROLLE','FREIGEGEBEN','VERSENDET','BEREIT')`)).map((r) => r.patient_id));
+      const openPatients = new Set((await q(`select patient_id from rx_order where status = any($1::order_status[])`, [OPEN_STATES])).map((r) => r.patient_id));
       const gaps = meds.filter((m) => supplyDays(m) === 0).length;
       const atRisk = meds.filter((m) => supplyDays(m) <= 5 && !openPatients.has(m.patient_id)).length;
       return { byStatus, avgHoursToDecision: t.hours, decided: t.n, lastWeek: w.n, sites, gaps, atRisk, mails: 0 };

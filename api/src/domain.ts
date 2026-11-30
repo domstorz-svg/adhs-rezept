@@ -3,7 +3,6 @@ export const CONTROL_INTERVAL_DAYS = 180;
 export const EARLY_ORDER_DAYS = 14; // Bestellung mit mehr Vorrat gilt als «früh»
 export const REMIND_AT_DAYS = 10;
 
-export const OPEN_STATUSES = ['EINGEGANGEN', 'KONTROLLE', 'FREIGEGEBEN', 'VERSENDET', 'BEREIT'] as const;
 
 export function supplyDays(m: { tablets_on_hand: number; tablets_per_day: number; counted_at: Date | string }, now = Date.now()) {
   const elapsed = Math.max(0, (now - new Date(m.counted_at).getTime()) / DAY);

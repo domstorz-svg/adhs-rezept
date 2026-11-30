@@ -90,6 +90,8 @@ export async function buildApp() {
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message, code: err.code });
     if (err.statusCode === 429) return reply.status(429).send({ error: 'Zu viele Anfragen. Bitte kurz warten.', code: 'RATE_LIMIT' });
     if (err.statusCode && err.statusCode < 500) return reply.status(err.statusCode).send({ error: 'Ungültige Anfrage' });
+    // Letzte Verteidigung: Trigger der Datenbank verweigert einen ungültigen Statuswechsel.
+    if (err.code === 'P0001' && /Übergang|Neue Bestellung/.test(err.message)) return reply.status(409).send({ error: 'Dieser Schritt ist im aktuellen Zustand nicht möglich', code: 'INVALID_TRANSITION' });
     if (err.code === '23505') return reply.status(409).send({ error: 'Konflikt: existiert bereits', code: 'CONFLICT' });
     req.log.error(err);
     return reply.status(500).send({ error: 'Interner Fehler' });
