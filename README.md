@@ -7,6 +7,8 @@ Nachbestellung von ADHS-Medikamenten ohne Mail: **Patienten-App** (Expo, iOS/And
 
 Spezifikation: Konzept-Dokument und klickbarer Prototyp (Links im Projekt). **Klick-Anleitung mit Screenshots: [docs/DEMO.md](docs/DEMO.md).**
 
+Betrieb und Recht: [Runbook Betrieb](docs/BETRIEB.md) (Hosting CH, Überwachung, Backups), [Schlüssel](docs/SCHLUESSEL.md), [Zweckbestimmung/MepV](docs/recht/ZWECKBESTIMMUNG.md), [DSFA-Entwurf](docs/recht/DSFA.md), [Pentest-Auftrag](docs/recht/PENTEST-AUFTRAG.md).
+
 ## Vorschau mit Docker (ein Befehl)
 
 Voraussetzung: Docker mit Compose (Docker Desktop, OrbStack oder `colima start`).
