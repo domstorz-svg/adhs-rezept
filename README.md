@@ -57,7 +57,9 @@ cd e2e && npm ci && npx playwright install chromium
 npx playwright test               # oder mit installiertem Chrome: npm run test:chrome
 ```
 
-CI (GitHub Actions): API-Tests mit Postgres, Build Cockpit, Typecheck App, danach E2E gegen `docker compose up`.
+CI (GitHub Actions): Lint, API-Tests mit Mindest-Abdeckung, Build Cockpit, Typecheck App, Backup-und-Wiederherstellungs-Probe, danach E2E gegen `docker compose up`. Workflow «Sicherheit»: CodeQL, `npm audit`, Geheimnis-Suche (gitleaks), Container-Scan (Trivy), wöchentlich auch ohne Änderung. Dependabot hält Pakete aktuell.
+
+Qualität lokal: `npm run lint`, `npm run test:coverage`. Gemeinsamer Vertrag der Antworten: `contract/index.ts` (API-Test `contract.test.ts` prüft echte Antworten dagegen; Cockpit und App nutzen die Typen). Tests der nativen App auf Geräten: `app/.maestro/` (siehe dort).
 
 Die Workflow-Datei liegt unter `.github/workflows/ci.yml` und läuft bei jedem Push auf main und bei jedem Pull Request.
 
@@ -102,7 +104,6 @@ Bekannte Restrisiken (vor Pilot klären):
 
 ## Entscheidungen ohne Rückfrage (sichere Variante gewählt)
 
-- **CI-Datei** liegt unter `ci/`, bis das Token die `workflow`-Berechtigung hat (siehe oben).
 - **Admin** gibt keine Aktivierungscodes aus und legt keine Patienten an (Konto-Übernahme), darf aber Geräte abmelden.
 - **Personal ohne Standort** (Ärztin/MPA) sieht keine fremden Patienten statt alle.
 - **Fremde Bestellungen** liefern 404 statt 403.
@@ -116,9 +117,11 @@ Bekannte Restrisiken (vor Pilot klären):
 ## Aufbau
 
 ```
-api/      Fastify + pg, SQL-Migrationen (api/migrations), Seed, Tests (api/test)
+api/      Fastify + pg, SQL-Migrationen (api/migrations), Seed, Tests (api/test); Cockpit-Routen nach Bereich in api/src/routes/staff/
 cockpit/  Vite + React, Seiten in cockpit/src/pages
-app/      Expo (SDK 58), src/Onboarding.tsx (Aktivierung/PIN), src/Main.tsx (Heute, Bestellen, Termine, Nachrichten, Ich)
+app/      Expo (SDK 58), src/Onboarding.tsx (Aktivierung/PIN), src/Main.tsx (Navigation), src/screens/ (Heute, Bestellen, Termine, Nachrichten, Ich)
+contract/ gemeinsame Form der API-Antworten (zod), von API-Tests geprüft, von Cockpit und App als Typen genutzt
+deploy/   Compose + Caddy für Produktion/Staging; ops/ Backup und Wiederherstellungs-Probe
 ```
 
 ## Umsetzung «Nie wieder leer» (Konzept Version 2)
@@ -159,13 +162,13 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 
 **Pilot-Reife: geschätzt 70 %** (vorher 60 %). Laut Konzept nur nach Rückfrage und deshalb nicht angefangen: Passkeys, Trennung Identitäts-/Gesundheitsdatenbank, Schlüsselrotation, Apotheken-Rückmeldelink per HIN, KIS über FHIR. Dazu kommen Hosting in der Schweiz, externer Pentest und DSFA.
 
-Reihenfolge zum Mergen: #1 → #2 → … → #11 (gestapelt, jeder PR baut auf dem vorherigen auf). Die CI läuft erst, wenn die Workflow-Datei aktiviert ist (siehe oben).
+Reihenfolge zum Mergen: #1 → #2 → … → #11 (gestapelt, jeder PR baut auf dem vorherigen auf).
 
 ## Zusammenfassung Nachtarbeit (29./30.11.2026)
 
 | Etappe | Stand | Bemerkung |
 |---|---|---|
-| 1. Playwright-Tests + GitHub Actions | 90 % | 9 E2E-Tests im Repo, grün gegen die Docker-Demo, laufen ohne Reset beliebig oft. Die CI-Datei ist fertig, aber noch **nicht aktiv**: Das Token hat keine `workflow`-Berechtigung (siehe «CI noch nicht aktiv» oben, ein Befehl). |
+| 1. Playwright-Tests + GitHub Actions | 90 % | 9 E2E-Tests im Repo, grün gegen die Docker-Demo, laufen ohne Reset beliebig oft. CI ist seit PR 12 aktiv. |
 | 2. Drei Restrisiken beheben, mit Tests | 100 % | Login-Sperre ohne Konto-Ausspähung, Geräte-Geheimnis als HttpOnly-Cookie, Sichtbarkeit nach Standort. Dazu die zwei Folgerisiken: `TRUST_PROXY` nur für die Proxy-IP, mehrere Standorte pro Konto. |
 | 3. Weitere Sicherheits- und Rollentests | 100 % | 76 API-Tests (vorher 46): alle 26 Cockpit-Routen × 4 Rollen, Admin ohne Konto-Übernahme, Sitzungs-Lebensdauer, App-Sitzungen, Demo-Schalter, Proxy. 5 echte Lücken gefunden und behoben. |
 | 4. ADHS-Feinschliff gemäss Prototyp | 75 % | Umgesetzt: Vorwarnung vor Abmeldung, Antworten ändern, Zeitanker, keine Beschämung bei Neustart, Fehler verhindern. Der Prototyp war von hier aus nicht erreichbar; ein Abgleich Bild für Bild steht noch aus. |

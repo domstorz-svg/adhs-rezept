@@ -1,0 +1,11 @@
+# Bekannte, absichtlich öffentliche Demo-Werte (siehe README): kein Geheimnis.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Öffentlicher Demo-Schlüssel und Demo-Passwort"
+regexes = [
+  '''BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=''',
+  '''Demo-Praxis-2026''',
+  '''adhs_dev''',
+]

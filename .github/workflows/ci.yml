@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   api:
-    name: API-Tests, Build Cockpit
+    name: Lint, API-Tests mit Abdeckung, Build Cockpit
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -37,9 +37,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - run: npm run lint
       - run: npm run build -w api
       - run: npm run build -w cockpit
-      - run: npm test -w api
+      # Tests mit Mindest-Abdeckung (Zeilen, Zweige, Funktionen); fällt sie, schlägt die CI fehl.
+      - run: npm run test:coverage -w api
 
   app:
     name: Typecheck Patienten-App

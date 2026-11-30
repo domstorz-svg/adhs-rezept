@@ -19,7 +19,7 @@ async function staffLogin(email: string) {
   let r = await app.inject({ method: 'POST', url: '/api/staff/auth/login', headers: H, payload: { email, password: DEMO_PASSWORD } });
   assert.equal(r.statusCode, 200, r.body);
   assert.equal(r.json().next, 'MFA_SETUP');
-  let cookie = cookieOf(r);
+  const cookie = cookieOf(r);
   r = await app.inject({ method: 'POST', url: '/api/staff/auth/mfa/setup', headers: { cookie , ...H } });
   const { secret } = r.json();
   r = await app.inject({ method: 'POST', url: '/api/staff/auth/mfa/verify', headers: { cookie , ...H }, payload: { code: '000000' } });
