@@ -59,7 +59,7 @@ jobs:
 
   e2e:
     name: E2E (Playwright gegen Docker-Demo)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright 1.58 unterstützt ubuntu-latest (26.04) noch nicht
     needs: [api, app]
     timeout-minutes: 30
     steps:
