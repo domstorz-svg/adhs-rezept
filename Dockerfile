@@ -2,7 +2,7 @@
 # Bauen und starten: docker compose up --build
 
 # --- API + Cockpit bauen ---
-FROM node:22-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY api/package.json api/
@@ -14,7 +14,7 @@ COPY cockpit cockpit
 RUN npm run build -w api && npm run build -w cockpit
 
 # --- Patienten-App als Web-Vorschau exportieren ---
-FROM node:22-bookworm-slim AS appweb
+FROM node:26-bookworm-slim AS appweb
 WORKDIR /src/app
 COPY app/package.json app/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -23,7 +23,7 @@ COPY contract /src/contract
 RUN EXPO_OFFLINE=1 CI=1 npx expo export --platform web --output-dir dist
 
 # --- Laufzeit-Image ---
-FROM node:22-bookworm-slim AS runtime
+FROM node:26-bookworm-slim AS runtime
 ENV NODE_ENV=production STATIC_ROOT=/srv PORT=8080
 WORKDIR /srv
 COPY package.json package-lock.json ./
