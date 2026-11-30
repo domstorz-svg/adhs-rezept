@@ -1,24 +1,53 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { config } from './config.js';
 
-// Feld-Verschlüsselung: AES-256-GCM, Format v1.<iv>.<tag>.<ciphertext> (base64url).
-export function encrypt(plain: string): string {
+/**
+ * Feld-Verschlüsselung: AES-256-GCM mit Schlüsselring.
+ * Format v2.<kid>.<iv>.<tag>.<ciphertext> (base64url). Der Kontext (z. B. «patient.name/<id>») geht als
+ * Additional Authenticated Data ein: Ein Wert lässt sich nicht unbemerkt in ein anderes Feld oder zu einer
+ * anderen Person kopieren. Altes Format v1 (ohne Schlüssel-ID und Kontext) wird nur noch gelesen, mit Schlüssel «k1».
+ */
+export function encrypt(plain: string, context: string): string {
+  if (!context) throw new Error('Verschlüsselung braucht einen Kontext');
+  const kid = config.keyring.active;
   const iv = randomBytes(12);
-  const c = createCipheriv('aes-256-gcm', config.dataKey, iv);
+  const c = createCipheriv('aes-256-gcm', keyFor(kid), iv);
+  c.setAAD(Buffer.from(context, 'utf8'));
   const ct = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
-  return ['v1', iv.toString('base64url'), c.getAuthTag().toString('base64url'), ct.toString('base64url')].join('.');
+  return ['v2', kid, iv.toString('base64url'), c.getAuthTag().toString('base64url'), ct.toString('base64url')].join('.');
 }
 
-export function decrypt(blob: string): string {
-  const [v, iv, tag, ct] = blob.split('.');
-  if (v !== 'v1') throw new Error('Unbekannte Schlüsselversion');
-  const d = createDecipheriv('aes-256-gcm', config.dataKey, Buffer.from(iv, 'base64url'));
+export function decrypt(blob: string, context: string): string {
+  const parts = blob.split('.');
+  if (parts[0] === 'v1' && parts.length === 4) return open(keyFor('k1'), parts[1], parts[2], parts[3], null);
+  if (parts[0] === 'v2' && parts.length === 5) return open(keyFor(parts[1]), parts[2], parts[3], parts[4], context);
+  throw new Error('Unbekanntes Format der Verschlüsselung');
+}
+
+function open(key: Buffer, iv: string, tag: string, ct: string, context: string | null) {
+  const d = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'));
+  if (context !== null) d.setAAD(Buffer.from(context, 'utf8'));
   d.setAuthTag(Buffer.from(tag, 'base64url'));
   return Buffer.concat([d.update(Buffer.from(ct, 'base64url')), d.final()]).toString('utf8');
 }
 
-export const encJson = (o: unknown) => encrypt(JSON.stringify(o));
-export const decJson = <T = any>(s: string): T => JSON.parse(decrypt(s));
+function keyFor(kid: string) {
+  const k = config.keyring.keys.get(kid);
+  if (!k) throw new Error(`Schlüssel ${kid} fehlt im Schlüsselring`);
+  return k;
+}
+
+/** Schlüssel-ID eines verschlüsselten Werts; «v1» für das alte Format. */
+export function keyIdOf(blob: string): string {
+  const parts = blob.split('.');
+  return parts[0] === 'v2' ? parts[1] : 'v1';
+}
+
+/** Muss neu verschlüsselt werden: altes Format oder nicht mit dem aktiven Schlüssel. */
+export const needsRekey = (blob: string) => keyIdOf(blob) !== config.keyring.active;
+
+export const encJson = (o: unknown, context: string) => encrypt(JSON.stringify(o), context);
+export const decJson = <T = any>(s: string, context: string): T => JSON.parse(decrypt(s, context));
 
 export const newToken = () => randomBytes(32).toString('base64url');
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');

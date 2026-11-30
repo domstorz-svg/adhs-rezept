@@ -21,6 +21,7 @@ export const EMERGENCY_BELOW_DAYS = 4;
 export const WAKE_TIMES = ['07:00', '07:30', '08:00', '08:30', '09:00', '09:30', '10:00'] as const;
 export const HOME_TIMES = ['16:00', '16:30', '17:00', '17:30', '18:00', '18:30', '19:00', '19:30', '20:00', '20:30'] as const;
 import { decJson } from '../crypto.js';
+import { ctx } from '../fields.js';
 import { normCode } from './staff.js';
 
 const pinSchema = z.string().regex(/^\d{6}$/, 'PIN muss 6 Ziffern haben');
@@ -62,7 +63,7 @@ export async function patientRoutes(app: FastifyInstance) {
         await audit(c, { type: 'SYSTEM', label: 'App-Aktivierung' }, 'patient.activation_failed', null, null, {}, req.ip);
         return new HttpError(401, 'Code ungültig oder abgelaufen', 'BAD_CODE');
       }
-      if (p.birth_year !== b.birthYear) {
+      if (Number(decrypt(p.birth_year_enc, ctx.birthYear(p.id))) !== b.birthYear) {
         const r = await one(`update patient set activation_attempts = activation_attempts + 1,
              activation_expires_at = case when activation_attempts + 1 >= 5 then null else activation_expires_at end where id = $1 returning activation_expires_at`, [p.id], c);
         await audit(c, { type: 'SYSTEM', label: 'App-Aktivierung' }, 'patient.activation_failed', 'patient', p.ref, { reason: 'birth_year' }, req.ip);
@@ -134,7 +135,7 @@ export async function patientRoutes(app: FastifyInstance) {
       // Autopilot sofort prüfen (zusätzlich zum Job), damit die vorbereitete Bestellung beim Öffnen da ist.
       await tx(async (c) => { await prepareFor(c, pid); await planFor(c, pid); await planIntake(c, pid); });
       const p = await one(
-        `select p.*, ph.name pharmacy, d.display_name doctor, m.id med_id, m.name med, m.dose_schema, m.tablets_per_day, m.tablets_on_hand, m.counted_at, m.pause_weekdays
+        `select p.*, ph.name pharmacy, d.display_name doctor, m.id med_id, m.name_enc med_enc, m.dose_schema, m.tablets_per_day, m.tablets_on_hand, m.counted_at, m.pause_weekdays
            from patient p join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = p.doctor_id join medication m on m.patient_id = p.id
           where p.id = $1`, [pid]);
       const o = await one('select * from rx_order where patient_id = $1 order by created_at desc limit 1', [pid]);
@@ -143,10 +144,10 @@ export async function patientRoutes(app: FastifyInstance) {
       const rem = await one('select remind_at from reminder where patient_id = $1 and not done and remind_at > now() order by remind_at limit 1', [pid]);
       const sup = supply(p);
       const days = sup.days;
-      const fullName = decrypt(p.name_enc);
+      const fullName = decrypt(p.name_enc, ctx.patientName(pid));
       return {
         firstName: fullName.split(' ')[0],
-        medication: { name: p.med, dose: p.dose_schema, tabletsPerDay: p.tablets_per_day, tabletsLeft: sup.tabletsLeft, pauseWeekdays: p.pause_weekdays },
+        medication: { name: decrypt(p.med_enc, ctx.medication(pid)), dose: p.dose_schema, tabletsPerDay: p.tablets_per_day, tabletsLeft: sup.tabletsLeft, pauseWeekdays: p.pause_weekdays },
         supplyDays: days, supplyUntil: sup.until, supplyUncertainDays: sup.uncertaintyDays, remindAtDays: REMIND_AT_DAYS,
         // Wöchentliche Mini-Frage «Stimmt es noch?» (G2: nichts merken, nur bestätigen).
         supplyCheck: { due: sup.checkDue, tablets: sup.tabletsLeft },
@@ -165,7 +166,7 @@ export async function patientRoutes(app: FastifyInstance) {
             const ev = (await events(pool, o.id)).map((e) => ({ state: e.to_state, at: e.at }));
             return { events: ev, timeline: timeline(o.status, ev, (await practiceMedians()).hours), emergency: (o.flags as string[]).includes('NOTFALL') };
           })()), autopilot: o.autopilot,
-          prepared: o.status === 'VORBEREITET' ? { needsCheckin: o.needs_checkin, checkin: o.needs_checkin ? null : decJson(o.checkin_enc) } : null } : null,
+          prepared: o.status === 'VORBEREITET' ? { needsCheckin: o.needs_checkin, checkin: o.needs_checkin ? null : decJson(o.checkin_enc, ctx.checkin(pid)) } : null } : null,
         autopilot: { on: p.autopilot, days: p.autopilot_days, chosen: !!p.autopilot_chosen_at },
         anchors: { wake: String(p.anchor_wake).slice(0, 5), home: String(p.anchor_home).slice(0, 5) },
         messages: msgs.n, unreadMessages: msgs.unread,
@@ -208,9 +209,9 @@ export async function patientRoutes(app: FastifyInstance) {
         const days = supplyDays(m);
         const flags = await orderFlags(c, pid, days);
         const o = await one(
-          `insert into rx_order (patient_id, medication_id, medication_name, dose_schema, months, checkin_enc, flags, supply_days_at_order)
+          `insert into rx_order (patient_id, medication_id, medication_name_enc, dose_schema, months, checkin_enc, flags, supply_days_at_order)
            values ($1,$2,$3,$4,$5,$6,$7,$8) returning id, no`,
-          [pid, m.id, m.name, m.dose_schema, b.months, encJson({ Wirkung: b.Wirkung, Nebenwirkungen: b.Nebenwirkungen, Schlaf: b.Schlaf }), JSON.stringify(flags), days], c);
+          [pid, m.id, m.name_enc, m.dose_schema, b.months, encJson({ Wirkung: b.Wirkung, Nebenwirkungen: b.Nebenwirkungen, Schlaf: b.Schlaf }, ctx.checkin(pid)), JSON.stringify(flags), days], c);
         await logEvent(c, o.id, null, 'GESENDET', await actorOf(req), 'Bestellung aus der App');
         await cancelPending(c, pid, 'Bestellt');
         await c.query(`update reminder set done = true where patient_id = $1 and kind = 'ORDER'`, [pid]);
@@ -239,9 +240,9 @@ export async function patientRoutes(app: FastifyInstance) {
         } else {
           const last = await one(`select checkin_enc from rx_order where patient_id = $1 and not needs_checkin and status <> 'VORBEREITET' order by created_at desc limit 1`, [pid], c);
           const o = await one(
-            `insert into rx_order (patient_id, medication_id, medication_name, dose_schema, months, checkin_enc, flags, supply_days_at_order)
+            `insert into rx_order (patient_id, medication_id, medication_name_enc, dose_schema, months, checkin_enc, flags, supply_days_at_order)
              values ($1,$2,$3,$4,1,$5,$6,$7) returning id, no`,
-            [pid, m.id, m.name, m.dose_schema, last?.checkin_enc ?? encJson({}), JSON.stringify(['NOTFALL']), days], c);
+            [pid, m.id, m.name_enc, m.dose_schema, last?.checkin_enc ?? encJson({}, ctx.checkin(pid)), JSON.stringify(['NOTFALL']), days], c);
           await logEvent(c, o.id, null, 'GESENDET', actor, 'Notfall-Knopf');
           await cancelPending(c, pid, 'Bestellt');
         }
@@ -390,13 +391,13 @@ export async function patientRoutes(app: FastifyInstance) {
       const pid = req.patient!.patient_id;
       const rows = await q('select * from message where patient_id = $1 order by created_at desc limit 100', [pid]);
       await q('update message set read_at = now() where patient_id = $1 and not from_patient and read_at is null', [pid]);
-      return rows.map((m) => ({ id: m.id, fromPatient: m.from_patient, body: decrypt(m.body_enc), at: m.created_at }));
+      return rows.map((m) => ({ id: m.id, fromPatient: m.from_patient, body: decrypt(m.body_enc, ctx.message(pid)), at: m.created_at }));
     });
 
     r.post('/api/patient/messages', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
       const b = parse(z.object({ body: z.string().trim().min(1).max(2000) }), req.body);
       return tx(async (c) => {
-        await c.query('insert into message (patient_id, from_patient, body_enc) values ($1, true, $2)', [req.patient!.patient_id, encrypt(b.body)]);
+        await c.query('insert into message (patient_id, from_patient, body_enc) values ($1, true, $2)', [req.patient!.patient_id, encrypt(b.body, ctx.message(req.patient!.patient_id))]);
         await audit(c, await actorOf(req), 'message.sent', 'patient', req.patient!.ref, {}, req.ip);
         return { ok: true };
       });

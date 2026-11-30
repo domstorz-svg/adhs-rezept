@@ -6,6 +6,7 @@ import { buildApp } from '../src/server.js';
 import { seed, DEMO_PASSWORD, DEMO_CODES } from '../src/seed.js';
 import { pool, one } from '../src/db.js';
 import { decrypt, totpNow } from '../src/crypto.js';
+import { ctx } from '../src/fields.js';
 
 let app: Awaited<ReturnType<typeof buildApp>>;
 before(async () => { await seed(); app = await buildApp(); });
@@ -62,9 +63,9 @@ test('ganzer Ablauf', async () => {
   assert.equal(r.statusCode, 400);
 
   // Check-in liegt verschlüsselt in der DB
-  const raw = await one('select checkin_enc from rx_order where id = $1', [orderId]);
-  assert.ok(raw.checkin_enc.startsWith('v1.') && !raw.checkin_enc.includes('gut'));
-  assert.equal(JSON.parse(decrypt(raw.checkin_enc)).Wirkung, 'gut');
+  const raw = await one('select checkin_enc, patient_id from rx_order where id = $1', [orderId]);
+  assert.ok(raw.checkin_enc.startsWith('v2.') && !raw.checkin_enc.includes('gut'));
+  assert.equal(JSON.parse(decrypt(raw.checkin_enc, ctx.checkin(raw.patient_id))).Wirkung, 'gut');
 
   const mpa = await staffLogin('brunner@demo.example');
   const arzt = await staffLogin('keller@demo.example');

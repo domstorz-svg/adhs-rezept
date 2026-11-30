@@ -1,11 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 import QRCode from 'qrcode';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { one, pool, q, tx } from '../db.js';
 import { decJson, decrypt, encJson, encrypt, matchTotp, newToken, newTotpSecret, sha256, totpAt, totpUri } from '../crypto.js';
+import { ctx } from '../fields.js';
 import { audit, verifyChain, type Actor } from '../audit.js';
 import { HttpError, parse } from '../http.js';
 import { allow, COOKIE, loadSession, requireStaff, setSessionCookie, type Role, type StaffUser } from '../staffAuth.js';
@@ -32,7 +33,9 @@ export function newActivationCode() {
 }
 export const normCode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-const name = (enc: string) => decrypt(enc);
+const name = (enc: string, patientId: string) => decrypt(enc, ctx.patientName(patientId));
+const med = (enc: string, patientId: string) => decrypt(enc, ctx.medication(patientId));
+const born = (enc: string, patientId: string) => Number(decrypt(enc, ctx.birthYear(patientId)));
 
 async function orderForDecision(c: any, id: string, u: StaffUser) {
   // Ausserhalb des eigenen Bereichs: 404 (verrät nicht, dass es die Bestellung gibt).
@@ -44,7 +47,7 @@ async function orderForDecision(c: any, id: string, u: StaffUser) {
 }
 
 async function sendPracticeMessage(c: any, patientId: string, staffId: string | null, body: string) {
-  await c.query('insert into message (patient_id, from_patient, staff_id, body_enc) values ($1, false, $2, $3)', [patientId, staffId, encrypt(body)]);
+  await c.query('insert into message (patient_id, from_patient, staff_id, body_enc) values ($1, false, $2, $3)', [patientId, staffId, encrypt(body, ctx.message(patientId))]);
 }
 
 // ---------------- Sichtbarkeit nach Standort ----------------
@@ -122,7 +125,7 @@ export async function staffRoutes(app: FastifyInstance) {
     const u = await one('select * from staff_user where id = $1', [s.user_id]);
     if (u.totp_enabled) throw new HttpError(400, 'Zwei-Faktor ist bereits eingerichtet');
     const secret = newTotpSecret();
-    await pool.query('update staff_session set pending_totp_secret_enc = $1 where id = $2', [encrypt(secret), s.id]);
+    await pool.query('update staff_session set pending_totp_secret_enc = $1 where id = $2', [encrypt(secret, ctx.pendingTotp(s.id)), s.id]);
     const uri = totpUri(secret, u.email);
     return { secret, uri, qr: await QRCode.toDataURL(uri, { margin: 1, width: 220 }) };
   });
@@ -131,7 +134,7 @@ export async function staffRoutes(app: FastifyInstance) {
     const { code } = parse(z.object({ code: z.string().regex(/^\d{6}$/) }), req.body);
     const s = await loadSession(req, 'MFA');
     const u = await one('select * from staff_user where id = $1', [s.user_id]);
-    const secret = u.totp_enabled ? decrypt(u.totp_secret_enc) : s.pending_totp_secret_enc ? decrypt(s.pending_totp_secret_enc) : null;
+    const secret = u.totp_enabled ? decrypt(u.totp_secret_enc, ctx.totp(u.id)) : s.pending_totp_secret_enc ? decrypt(s.pending_totp_secret_enc, ctx.pendingTotp(s.id)) : null;
     if (!secret) throw new HttpError(400, 'Zuerst Zwei-Faktor einrichten');
     const counter = matchTotp(secret, code);
     // Ein Code gilt nur einmal: das Fenster muss neuer sein als das zuletzt akzeptierte (atomar, auch bei parallelen Anfragen).
@@ -146,7 +149,7 @@ export async function staffRoutes(app: FastifyInstance) {
     await tx(async (c) => {
       await c.query('update staff_session set revoked_at = now() where id = $1', [s.id]);
       if (!u.totp_enabled) {
-        await c.query('update staff_user set totp_secret_enc = $1, totp_enabled = true where id = $2', [encrypt(secret), u.id]);
+        await c.query('update staff_user set totp_secret_enc = $1, totp_enabled = true where id = $2', [encrypt(secret, ctx.totp(u.id)), u.id]);
         await audit(c, { type: 'STAFF', id: u.id, label: u.display_name }, 'auth.mfa_enrolled', 'staff_user', u.id, {}, req.ip);
       }
       await c.query(`insert into staff_session (user_id, token_hash, stage, expires_at, ip, user_agent) values ($1,$2,'FULL', now() + ($3 || ' hours')::interval, $4, $5)`, [u.id, sha256(token), String(config.staffMaxHours), req.ip, String(req.headers['user-agent'] ?? '').slice(0, 300)]);
@@ -161,7 +164,7 @@ export async function staffRoutes(app: FastifyInstance) {
     if (!config.demoMode) throw new HttpError(404, 'Nicht verfügbar');
     const s = await loadSession(req, 'MFA');
     const u = await one('select * from staff_user where id = $1', [s.user_id]);
-    const secret = u.totp_enabled ? decrypt(u.totp_secret_enc) : s.pending_totp_secret_enc ? decrypt(s.pending_totp_secret_enc) : null;
+    const secret = u.totp_enabled ? decrypt(u.totp_secret_enc, ctx.totp(u.id)) : s.pending_totp_secret_enc ? decrypt(s.pending_totp_secret_enc, ctx.pendingTotp(s.id)) : null;
     if (!secret) throw new HttpError(400, 'Zuerst Zwei-Faktor einrichten');
     // Nächster noch nicht verwendeter Code innerhalb des gültigen Fensters.
     const now = Math.floor(Date.now() / 30000);
@@ -209,33 +212,34 @@ export async function staffRoutes(app: FastifyInstance) {
     /** Offene Bestellungen mit Spur und Gründen. Mit onlyId: nur diese (für die Spur zum Zeitpunkt der Entscheidung). */
     const openOrders = async (u: StaffUser, onlyId: string | null = null, c: any = pool) => {
       const rows = await q(
-        `select o.*, p.ref, p.name_enc, p.birth_year, p.last_control_at, p.doctor_id, s.name site, ph.name pharmacy, d.display_name doctor,
+        `select o.*, p.ref, p.name_enc, p.birth_year_enc, p.last_control_at, p.doctor_id, s.name site, ph.name pharmacy, d.display_name doctor,
                 m.tablets_on_hand, m.tablets_per_day, m.counted_at, m.pause_weekdays,
                 (select max(o2.shipped_at) from rx_order o2 where o2.patient_id = o.patient_id and o2.shipped_at is not null) last_rx_at,
                 (select min(a.starts_at) from appointment_slot a where a.patient_id = o.patient_id and a.starts_at > now()) next_appointment,
-                prev.checkin_enc prev_checkin, prev.medication_name prev_med, prev.dose_schema prev_dose,
+                prev.checkin_enc prev_checkin, prev.medication_name_enc prev_med, prev.dose_schema prev_dose,
                 (select count(*)::int from rx_order o4 where o4.patient_id = o.patient_id and o4.id <> o.id
                    and o4.status in ('GESENDET','KONTROLLE','FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN')) other_open
            from rx_order o join patient p on p.id = o.patient_id join site s on s.id = p.site_id
            join pharmacy ph on ph.id = p.pharmacy_id join medication m on m.id = o.medication_id join staff_user d on d.id = p.doctor_id
-           left join lateral (select o3.checkin_enc, o3.medication_name, o3.dose_schema from rx_order o3 where o3.patient_id = o.patient_id and o3.id <> o.id
+           left join lateral (select o3.checkin_enc, o3.medication_name_enc, o3.dose_schema from rx_order o3 where o3.patient_id = o.patient_id and o3.id <> o.id
                and o3.decided_at is not null and o3.status not in ('ABGELEHNT','KONTROLLE') order by o3.decided_at desc limit 1) prev on true
           where o.status = 'GESENDET' and ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)} and ($4::uuid is null or o.id = $4)`,
         [u.role === 'ARZT' ? u.id : null, ...scopeParams(u), onlyId], c);
       return rows.map((o) => {
-        const checkin = decJson(o.checkin_enc);
+        const checkin = decJson(o.checkin_enc, ctx.checkin(o.patient_id));
         const s = supply(o);
-        const prevCheckin = o.prev_checkin ? decJson(o.prev_checkin) : null;
+        const prevCheckin = o.prev_checkin ? decJson(o.prev_checkin, ctx.checkin(o.patient_id)) : null;
+        const medication = med(o.medication_name_enc, o.patient_id);
         const t = triage({
           supplyDays: s.days, flags: o.flags, months: o.months, controlDue: controlDue(o.last_control_at), checkin,
-          previous: o.prev_med ? { checkin: prevCheckin, medication: o.prev_med, dose: o.prev_dose } : null, medication: o.medication_name, dose: o.dose_schema,
+          previous: o.prev_med ? { checkin: prevCheckin, medication: med(o.prev_med, o.patient_id), dose: o.prev_dose } : null, medication, dose: o.dose_schema,
         });
         const checkinFlags = Object.entries(checkin).filter(([, v]) => !CHECKIN_OK.has(String(v))).map(([k]) => k);
         const warnings = evaluate({ months: o.months, flags: o.flags, supplyDays: s.days, daysSinceControl: daysSince(o.last_control_at), otherOpenOrders: o.other_open, autopilot: o.autopilot, checkinFlags });
         return {
-          id: o.id, no: orderNo(o.no), createdAt: o.created_at, months: o.months, medication: o.medication_name, dose: o.dose_schema,
+          id: o.id, no: orderNo(o.no), createdAt: o.created_at, months: o.months, medication, dose: o.dose_schema,
           lane: t.lane, why: t.why, warnings, rulesetVersion: RULESET_VERSION, autopilot: o.autopilot, previousCheckin: prevCheckin,
-          patient: { id: o.patient_id, ref: o.ref, name: name(o.name_enc), birthYear: o.birth_year, site: o.site, pharmacy: o.pharmacy, doctor: o.doctor },
+          patient: { id: o.patient_id, ref: o.ref, name: name(o.name_enc, o.patient_id), birthYear: born(o.birth_year_enc, o.patient_id), site: o.site, pharmacy: o.pharmacy, doctor: o.doctor },
           ...((s) => ({ supplyDays: s.days, supplyUntil: s.until, supplyUncertainDays: s.uncertaintyDays }))(supply(o)), supplyAtOrder: o.supply_days_at_order,
           lastControlAt: o.last_control_at, controlDue: controlDue(o.last_control_at), daysSinceControl: daysSince(o.last_control_at),
           lastRxAt: o.last_rx_at, nextAppointment: o.next_appointment,
@@ -264,7 +268,7 @@ export async function staffRoutes(app: FastifyInstance) {
         const ov = decision === 'approve' && w.id !== 'drei-monate-ohne-begruendung';
         if (ov) overridden.push(w.id);
         await c.query(`insert into warning_event (order_id, rule_id, rule_version, ruleset_version, level, decision, overridden, reason_enc, staff_id) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-          [orderId, w.id, w.version, RULESET_VERSION, w.level, decision, ov, ov && w.level === 'STOPP' && reason ? encrypt(reason) : null, staffId]);
+          [orderId, w.id, w.version, RULESET_VERSION, w.level, decision, ov, ov && w.level === 'STOPP' && reason ? encrypt(reason, ctx.warningReason(orderId)) : null, staffId]);
       }
       return overridden;
     };
@@ -315,7 +319,7 @@ export async function staffRoutes(app: FastifyInstance) {
         // Der Freitext ist Gesundheitsdatum: nur verschlüsselt in der Bestellung, nie im Ereignis oder Protokoll.
         await transition(c, id, 'ABGELEHNT', actorOf(req), {
           reason: 'Ärztliche Ablehnung (Begründung als Nachricht)', action: 'order.rejected', ip: req.ip,
-          set: { reject_reason_enc: encrypt(b.reason), decided_by: req.staff!.id, decided_at: new Date() },
+          set: { reject_reason_enc: encrypt(b.reason, ctx.rejectReason(o.patient_id)), decided_by: req.staff!.id, decided_at: new Date() },
         });
         await sendPracticeMessage(c, o.patient_id, req.staff!.id, b.reason);
         return { ok: true };
@@ -329,20 +333,20 @@ export async function staffRoutes(app: FastifyInstance) {
            from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = o.decided_by
           where (o.status = any($3::order_status[]) or (o.status = 'EINGETROFFEN' and o.ready_at > now() - interval '3 days')) and ${inScope(1)}
           order by o.status, o.decided_at`, [...scopeParams(req.staff!), SHIPPING_STATES]);
-      return rows.map((o) => ({ id: o.id, no: orderNo(o.no), status: o.status, patient: { ref: o.ref, name: name(o.name_enc) }, medication: o.medication_name, dose: o.dose_schema, months: o.approved_months, pharmacy: o.pharmacy, pharmacyHin: o.hin_address, doctor: o.doctor, decidedAt: o.decided_at, formNo: o.rx_form_no, shippedAt: o.shipped_at }));
+      return rows.map((o) => ({ id: o.id, no: orderNo(o.no), status: o.status, patient: { ref: o.ref, name: name(o.name_enc, o.patient_id) }, medication: med(o.medication_name_enc, o.patient_id), dose: o.dose_schema, months: o.approved_months, pharmacy: o.pharmacy, pharmacyHin: o.hin_address, doctor: o.doctor, decidedAt: o.decided_at, formNo: o.rx_form_no, shippedAt: o.shipped_at }));
     });
 
     r.get('/api/staff/orders/:id/print', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
       const { id } = req.params as { id: string };
       const o = await one(
-        `select o.*, p.ref, p.name_enc, p.birth_year, ph.name pharmacy, ph.city pharmacy_city, d.display_name doctor, m.tablets_per_day
+        `select o.*, p.ref, p.name_enc, p.birth_year_enc, ph.name pharmacy, ph.city pharmacy_city, d.display_name doctor, m.tablets_per_day
            from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id
            join staff_user d on d.id = o.decided_by join medication m on m.id = o.medication_id
           where o.id = $1 and o.status in ('FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN') and ${inScope(2)}`, [id, ...scopeParams(req.staff!)]);
       if (!o) throw new HttpError(404, 'Nicht gefunden');
       await tx((c) => audit(c, actorOf(req), 'rx.print_viewed', 'rx_order', orderNo(o.no), {}, req.ip));
       const days = o.approved_months * 30;
-      return { no: orderNo(o.no), patient: name(o.name_enc), ref: o.ref, birthYear: o.birth_year, medication: o.medication_name, dose: o.dose_schema, months: o.approved_months, quantity: Math.ceil(days * o.tablets_per_day), doctor: o.doctor, pharmacy: `${o.pharmacy}, ${o.pharmacy_city}`, decidedAt: o.decided_at };
+      return { no: orderNo(o.no), patient: name(o.name_enc, o.patient_id), ref: o.ref, birthYear: born(o.birth_year_enc, o.patient_id), medication: med(o.medication_name_enc, o.patient_id), dose: o.dose_schema, months: o.approved_months, quantity: Math.ceil(days * o.tablets_per_day), doctor: o.doctor, pharmacy: `${o.pharmacy}, ${o.pharmacy_city}`, decidedAt: o.decided_at };
     });
 
     r.post('/api/staff/orders/:id/ship', { preHandler: allow('MPA') }, async (req) => {
@@ -396,7 +400,7 @@ export async function staffRoutes(app: FastifyInstance) {
       const b = parse(z.object({ ids: z.array(z.string().uuid()).min(1).max(50), offsetX: z.number().min(-15).max(15).default(0), offsetY: z.number().min(-15).max(15).default(0) }), req.body);
       const items = await tx(async (c) => {
         const rows = await q(
-          `select o.*, p.ref, p.name_enc, p.birth_year, ph.name pharmacy, ph.city pharmacy_city, d.display_name doctor, m.tablets_per_day
+          `select o.*, p.ref, p.name_enc, p.birth_year_enc, ph.name pharmacy, ph.city pharmacy_city, d.display_name doctor, m.tablets_per_day
              from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id
              join staff_user d on d.id = o.decided_by join medication m on m.id = o.medication_id
             where o.id = any($1::uuid[]) and o.status in ('FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN') and ${inScope(2)} order by ph.name, o.no for update of o`,
@@ -407,7 +411,7 @@ export async function staffRoutes(app: FastifyInstance) {
         }
         await audit(c, actorOf(req), 'rx.batch_printed', 'rx_order', null, { orders: rows.map((o) => orderNo(o.no)), offset: [b.offsetX, b.offsetY] }, req.ip);
         return rows.map((o) => ({
-          no: orderNo(o.no), patient: name(o.name_enc), ref: o.ref, birthYear: o.birth_year, medication: o.medication_name, dose: o.dose_schema,
+          no: orderNo(o.no), patient: name(o.name_enc, o.patient_id), ref: o.ref, birthYear: born(o.birth_year_enc, o.patient_id), medication: med(o.medication_name_enc, o.patient_id), dose: o.dose_schema,
           quantity: Math.ceil(o.approved_months * 30 * o.tablets_per_day), months: o.approved_months, doctor: o.doctor, pharmacy: `${o.pharmacy}, ${o.pharmacy_city}`, decidedAt: o.decided_at,
         }));
       });
@@ -428,7 +432,7 @@ export async function staffRoutes(app: FastifyInstance) {
              or exists (select 1 from rx_order o where o.patient_id = p.id and o.status in ('GESENDET','KONTROLLE') and o.flags ? 'NOTFALL'))`, scopeParams(u));
       // Notfall-Knopf zuerst (Rückruf am gleichen Tag), dann nach Vorrat.
       return rows.map((p) => ({ p, s: supply(p) })).filter(({ p, s }) => p.emergency || s.days <= 2).sort((a, b) => Number(b.p.emergency) - Number(a.p.emergency) || a.s.days - b.s.days)
-        .map(({ p, s }) => ({ patientId: p.id, ref: p.ref, name: name(p.name_enc), site: p.site, doctor: p.doctor, supplyDays: s.days, until: s.until, app: !!p.activated_at, emergency: p.emergency, lastCall: p.last_call, lastOutcome: p.last_outcome }));
+        .map(({ p, s }) => ({ patientId: p.id, ref: p.ref, name: name(p.name_enc, p.id), site: p.site, doctor: p.doctor, supplyDays: s.days, until: s.until, app: !!p.activated_at, emergency: p.emergency, lastCall: p.last_call, lastOutcome: p.last_outcome }));
     };
     r.get('/api/staff/gaps', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
       const list = await gaps(req.staff!);
@@ -455,7 +459,7 @@ export async function staffRoutes(app: FastifyInstance) {
                 (select min(a.starts_at) from appointment_slot a where a.patient_id = p.id and a.starts_at > now()) next_appointment
            from patient p join site s on s.id = p.site_id join staff_user d on d.id = p.doctor_id
           where ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)} order by p.last_control_at nulls first`, [u.role === 'ARZT' ? u.id : null, ...scopeParams(u)]);
-      return rows.map((p) => ({ id: p.id, ref: p.ref, name: name(p.name_enc), site: p.site, doctor: p.doctor, lastControlAt: p.last_control_at, due: controlDue(p.last_control_at), nextAppointment: p.next_appointment, canMarkDone: u.role === 'ARZT' && p.doctor_id === u.id }));
+      return rows.map((p) => ({ id: p.id, ref: p.ref, name: name(p.name_enc, p.id), site: p.site, doctor: p.doctor, lastControlAt: p.last_control_at, due: controlDue(p.last_control_at), nextAppointment: p.next_appointment, canMarkDone: u.role === 'ARZT' && p.doctor_id === u.id }));
     });
 
     r.post('/api/staff/patients/:id/invite', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
@@ -485,7 +489,7 @@ export async function staffRoutes(app: FastifyInstance) {
         `select p.id, p.ref, p.name_enc, max(m.created_at) last_at,
                 count(*) filter (where m.from_patient and m.read_at is null)::int unread
            from message m join patient p on p.id = m.patient_id where ${inScope(1)} group by p.id order by unread desc, last_at desc`, scopeParams(req.staff!));
-      return rows.map((p) => ({ patientId: p.id, ref: p.ref, name: name(p.name_enc), lastAt: p.last_at, unread: p.unread }));
+      return rows.map((p) => ({ patientId: p.id, ref: p.ref, name: name(p.name_enc, p.id), lastAt: p.last_at, unread: p.unread }));
     });
 
     r.get('/api/staff/messages/:patientId', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
@@ -496,7 +500,7 @@ export async function staffRoutes(app: FastifyInstance) {
         await c.query('update message set read_at = now() where patient_id = $1 and from_patient and read_at is null', [patientId]);
         await audit(c, actorOf(req), 'messages.viewed', 'patient', p.ref, {}, req.ip);
       });
-      return { name: name(p.name_enc), ref: p.ref, messages: rows.map((m) => ({ id: m.id, fromPatient: m.from_patient, staff: m.staff, body: decrypt(m.body_enc), at: m.created_at })) };
+      return { name: name(p.name_enc, patientId), ref: p.ref, messages: rows.map((m) => ({ id: m.id, fromPatient: m.from_patient, staff: m.staff, body: decrypt(m.body_enc, ctx.message(patientId)), at: m.created_at })) };
     });
 
     r.post('/api/staff/messages/:patientId', { preHandler: allow('ARZT', 'MPA') }, async (req) => {
@@ -535,7 +539,7 @@ export async function staffRoutes(app: FastifyInstance) {
         `select o.*, p.ref, p.name_enc, ph.name pharmacy from rx_order o join patient p on p.id = o.patient_id join pharmacy ph on ph.id = p.pharmacy_id
           where o.rx_form_no is not null and ${inScope(1)} order by o.shipped_at desc limit 200`, scopeParams(req.staff!));
       await tx((c) => audit(c, actorOf(req), 'btm.viewed', null, null, {}, req.ip));
-      return rows.map((o) => ({ no: orderNo(o.no), formNo: o.rx_form_no, patient: showNames ? name(o.name_enc) : o.ref, medication: o.medication_name, months: o.approved_months, pharmacy: o.pharmacy, shippedAt: o.shipped_at, status: o.status, flags: o.flags }));
+      return rows.map((o) => ({ no: orderNo(o.no), formNo: o.rx_form_no, patient: showNames ? name(o.name_enc, o.patient_id) : o.ref, medication: med(o.medication_name_enc, o.patient_id), months: o.approved_months, pharmacy: o.pharmacy, shippedAt: o.shipped_at, status: o.status, flags: o.flags }));
     });
 
     // ---- Protokoll ----
@@ -573,11 +577,11 @@ export async function staffRoutes(app: FastifyInstance) {
     r.get('/api/staff/patients', { preHandler: allow('ADMIN', 'MPA') }, async (req) => {
       const showMed = req.staff!.role === 'MPA'; // Admin sieht keine Gesundheitsdaten
       const rows = await q(
-        `select p.id, p.ref, p.name_enc, p.birth_year, p.activated_at, p.activation_expires_at, s.name site, ph.name pharmacy, d.display_name doctor, m.name medication,
+        `select p.id, p.ref, p.name_enc, p.birth_year_enc, p.activated_at, p.activation_expires_at, s.name site, ph.name pharmacy, d.display_name doctor, m.name_enc medication_enc,
                 (select count(*)::int from patient_device x where x.patient_id = p.id and x.revoked_at is null) devices
            from patient p join site s on s.id = p.site_id join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = p.doctor_id
            left join medication m on m.patient_id = p.id where ${inScope(1)} order by p.ref`, scopeParams(req.staff!));
-      return rows.map((p) => ({ id: p.id, ref: p.ref, name: name(p.name_enc), birthYear: p.birth_year, site: p.site, pharmacy: p.pharmacy, doctor: p.doctor, medication: showMed ? p.medication : null, devices: p.devices, activatedAt: p.activated_at, codePending: !!p.activation_expires_at && new Date(p.activation_expires_at) > new Date() }));
+      return rows.map((p) => ({ id: p.id, ref: p.ref, name: name(p.name_enc, p.id), birthYear: born(p.birth_year_enc, p.id), site: p.site, pharmacy: p.pharmacy, doctor: p.doctor, medication: showMed && p.medication_enc ? med(p.medication_enc, p.id) : null, devices: p.devices, activatedAt: p.activated_at, codePending: !!p.activation_expires_at && new Date(p.activation_expires_at) > new Date() }));
     });
 
     // Patienten anlegen und Codes ausgeben nur durch die MPA: Wer einen Code erzeugt und den Jahrgang sieht, könnte das Konto
@@ -596,11 +600,13 @@ export async function staffRoutes(app: FastifyInstance) {
       const code = newActivationCode();
       return tx(async (c) => {
         const [{ n }] = await q(`select coalesce(max(substring(ref from 3)::int), 1000) + 1 n from patient`, [], c);
+        // ID vorab, weil die Verschlüsselung an die Person gebunden ist.
+        const pid = randomUUID();
         const p = await one(
-          `insert into patient (ref, name_enc, birth_year, site_id, pharmacy_id, doctor_id, last_control_at, activation_code_hash, activation_expires_at)
-           values ($1,$2,$3,$4,$5,$6, now(), $7, now() + interval '14 days') returning id, ref`,
-          [`P-${n}`, encrypt(b.name), b.birthYear, b.siteId, b.pharmacyId, b.doctorId, sha256(normCode(code))], c);
-        await c.query('insert into medication (patient_id, name, dose_schema, tablets_per_day, tablets_on_hand, pause_weekdays) values ($1,$2,$3,$4,$5,$6)', [p.id, b.medication, b.doseSchema, tpd, b.tabletsOnHand, [...new Set(b.pauseWeekdays ?? [])]]);
+          `insert into patient (id, ref, name_enc, birth_year_enc, site_id, pharmacy_id, doctor_id, last_control_at, activation_code_hash, activation_expires_at)
+           values ($1,$2,$3,$4,$5,$6,$7, now(), $8, now() + interval '14 days') returning id, ref`,
+          [pid, `P-${n}`, encrypt(b.name, ctx.patientName(pid)), encrypt(String(b.birthYear), ctx.birthYear(pid)), b.siteId, b.pharmacyId, b.doctorId, sha256(normCode(code))], c);
+        await c.query('insert into medication (patient_id, name_enc, dose_schema, tablets_per_day, tablets_on_hand, pause_weekdays) values ($1,$2,$3,$4,$5,$6)', [p.id, encrypt(b.medication, ctx.medication(pid)), b.doseSchema, tpd, b.tabletsOnHand, [...new Set(b.pauseWeekdays ?? [])]]);
         await audit(c, actorOf(req), 'patient.created', 'patient', p.ref, {}, req.ip);
         return { id: p.id, ref: p.ref, activationCode: code };
       });

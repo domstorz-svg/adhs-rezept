@@ -4,6 +4,7 @@
 // Der Autopilot bestellt, er verschreibt nie: Die Freigabe bleibt eine einzelne Entscheidung der Ärztin.
 import { audit, type Actor } from './audit.js';
 import { decJson, encJson } from './crypto.js';
+import { ctx } from './fields.js';
 import { one, q, tx, type Q } from './db.js';
 import { EARLY_ORDER_DAYS, orderNo } from './domain.js';
 import { HttpError } from './http.js';
@@ -29,7 +30,7 @@ export async function orderFlags(c: Q, patientId: string, days: number, excludeO
 /** Bereitet für eine Person vor (oder lässt einen überholten Entwurf verfallen). Liefert, was passiert ist. */
 export async function prepareFor(c: Q, patientId: string): Promise<'prepared' | 'expired' | null> {
   const p = await one(
-    `select p.id, p.ref, p.autopilot, p.autopilot_days, p.activated_at, m.id med_id, m.name, m.dose_schema, m.tablets_on_hand, m.tablets_per_day, m.counted_at, m.pause_weekdays,
+    `select p.id, p.ref, p.autopilot, p.autopilot_days, p.activated_at, m.id med_id, m.name_enc, m.dose_schema, m.tablets_on_hand, m.tablets_per_day, m.counted_at, m.pause_weekdays,
             exists (select 1 from patient_device d where d.patient_id = p.id and d.revoked_at is null) has_device
        from patient p join medication m on m.patient_id = p.id where p.id = $1 for update of p`, [patientId], c);
   if (!p) return null;
@@ -47,12 +48,12 @@ export async function prepareFor(c: Q, patientId: string): Promise<'prepared' | 
     and e.to_state in ('ZURUECKGEZOGEN','ABGELEHNT','VERFALLEN') and e.at > now() - ($2 || ' hours')::interval limit 1`, [patientId, String(COOLDOWN_HOURS)], c);
   if (recent) return null;
   const last = await one(`select checkin_enc from rx_order where patient_id = $1 and not needs_checkin and status <> 'VORBEREITET' order by created_at desc limit 1`, [patientId], c);
-  const checkin = last ? decJson(last.checkin_enc) : null;
+  const checkin = last ? decJson(last.checkin_enc, ctx.checkin(patientId)) : null;
   const valid = checkin && checkin.Wirkung && checkin.Nebenwirkungen && checkin.Schlaf;
   const o = await one(
-    `insert into rx_order (patient_id, medication_id, medication_name, dose_schema, months, status, checkin_enc, flags, supply_days_at_order, autopilot, needs_checkin)
+    `insert into rx_order (patient_id, medication_id, medication_name_enc, dose_schema, months, status, checkin_enc, flags, supply_days_at_order, autopilot, needs_checkin)
      values ($1,$2,$3,$4,1,'VORBEREITET',$5,'[]',$6,true,$7) returning id, no`,
-    [patientId, p.med_id, p.name, p.dose_schema, encJson(valid ? { Wirkung: checkin.Wirkung, Nebenwirkungen: checkin.Nebenwirkungen, Schlaf: checkin.Schlaf } : {}), s.days, !valid], c);
+    [patientId, p.med_id, p.name_enc, p.dose_schema, encJson(valid ? { Wirkung: checkin.Wirkung, Nebenwirkungen: checkin.Nebenwirkungen, Schlaf: checkin.Schlaf } : {}, ctx.checkin(patientId)), s.days, !valid], c);
   await logEvent(c, o.id, null, 'VORBEREITET', SYSTEM, `Vorrat bei Schwelle ${p.autopilot_days} Tage`);
   await audit(c, SYSTEM, 'order.prepared', 'rx_order', orderNo(o.no), { threshold: p.autopilot_days }, undefined);
   return 'prepared';
@@ -76,7 +77,7 @@ export async function sendPrepared(c: Q, patientId: string, actor: Actor, ip: st
     where o.patient_id = $1 and o.status = 'VORBEREITET' for update of o`, [patientId], c);
   if (!o) throw new HttpError(409, 'Keine vorbereitete Bestellung', 'INVALID_TRANSITION');
   if (change) {
-    await c.query('update rx_order set checkin_enc = $2, months = $3, needs_checkin = false where id = $1', [o.id, encJson(change.checkin), change.months]);
+    await c.query('update rx_order set checkin_enc = $2, months = $3, needs_checkin = false where id = $1', [o.id, encJson(change.checkin, ctx.checkin(patientId)), change.months]);
   } else if (o.needs_checkin) {
     throw new HttpError(409, 'Bitte zuerst die drei kurzen Fragen beantworten.', 'CHECKIN_NEEDED');
   }
