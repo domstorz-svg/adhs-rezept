@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { api, ApiError, fmtDT, post } from '../api';
 import { useLoad, type Ctx } from '../App';
+import type { MessageThread as T, ThreadMessages } from '../../../contract';
+type M = ThreadMessages['messages'][number];
 
-type T = { patientId: string; ref: string; name: string; lastAt: string; unread: number };
-type M = { id: string; fromPatient: boolean; staff: string | null; body: string; at: string };
 
 export function Nachrichten({ ctx }: { ctx: Ctx }) {
   const threads = useLoad<T[]>((bg) => api('/messages', { background: bg }), [], 15_000);

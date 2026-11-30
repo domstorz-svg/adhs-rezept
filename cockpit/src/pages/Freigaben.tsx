@@ -1,20 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, fmtDate, fmtDT, fmtShort, post } from '../api';
 import { PAGES, useEscape, useLoad, type Ctx, type PageKey } from '../App';
+import type { Lane, OpenOrder as Order } from '../../../contract';
 
 // Fokus-Strasse («Nie wieder leer», Kapitel 05): links die Warteschlange nach Ampel, Mitte genau eine Entscheidung,
 // rechts nur Kontext, der die Entscheidung ändert. Routine-Fälle als Stapel-Tabelle mit Einzelfreigabe pro Zeile.
 // Keine Sammelfreigabe: jede Verschreibung bleibt eine einzelne ärztliche Entscheidung.
-
-type Lane = 'NOTFALL' | 'AUFFAELLIG' | 'ROUTINE';
-type Warning = { id: string; version: number; level: 'STOPP' | 'ACHTUNG' | 'INFO'; title: string; action: string; detail?: string };
-type Order = {
-  id: string; no: string; createdAt: string; months: 1 | 3; medication: string; dose: string; lane: Lane; why: string[]; autopilot: boolean; warnings: Warning[]; rulesetVersion: string;
-  previousCheckin: Record<string, string> | null;
-  patient: { id: string; ref: string; name: string; birthYear: number; site: string; pharmacy: string; doctor: string };
-  supplyDays: number; supplyUntil: string; supplyUncertainDays: number; lastControlAt: string | null; controlDue: boolean; daysSinceControl: number | null;
-  lastRxAt: string | null; nextAppointment: string | null; checkin: Record<string, string>; checkinFlags: string[]; flags: string[]; canDecide: boolean;
-};
 
 const LANES: { key: Lane; label: string; cls: string }[] = [
   { key: 'NOTFALL', label: 'Notfall', cls: 'crit' },

@@ -1,7 +1,7 @@
 import { api, ApiError, fmtDT, fmtShort, post } from '../api';
 import { useLoad, type Ctx } from '../App';
+import type { Gap } from '../../../contract';
 
-type Gap = { patientId: string; ref: string; name: string; site: string; doctor: string; supplyDays: number; until: string; app: boolean; lastCall: string | null; lastOutcome: string | null };
 const OUTCOME: Record<string, string> = { ERREICHT: 'erreicht', NICHT_ERREICHT: 'nicht erreicht', NACHRICHT: 'Nachricht hinterlassen' };
 
 /** «Droht Lücke» (Stufe 5 der Erinnerungs-Leiter): Mensch vor Maschine. Die MPA ruft an, mit Skript. */

@@ -32,21 +32,8 @@ export async function api<T = any>(path: string, body?: unknown, auth = true, ba
   return data as T;
 }
 
-export type Timeline = { stages: { key: string; label: string; at: string | null; expected: string | null }[]; current: number; readyBy: string | null; delayed: boolean };
-export type Home = {
-  firstName: string; medication: { name: string; dose: string; tabletsPerDay: number; tabletsLeft: number; pauseWeekdays: number[] };
-  supplyDays: number; supplyUntil: string; supplyUncertainDays: number; supplyCheck: { due: boolean; tablets: number }; remindAtDays: number; pharmacy: string; doctor: string; streakDays: number;
-  controlDueBy: string | null; controlDue: boolean; nextAppointment: { at: string; minutes: number; kind: string } | null;
-  order: { id: string; no: string; status: string; months: number; createdAt: string; updatedAt: string; events: { state: string; at: string }[]; autopilot: boolean;
-    prepared: { needsCheckin: boolean; checkin: Record<string, string> | null } | null;
-    timeline: Timeline | null; emergency: boolean } | null;
-  care: { totalDays: number; since: string; newSection: boolean };
-  emergencyAvailable: boolean;
-  intake: { enabled: boolean; time1: string; time2: string | null; secondPossible: boolean; pauseToday: boolean; doses: { dose: 1 | 2; time: string | null; state: 'open' | 'taken' | 'skipped' }[] };
-  autopilot: { on: boolean; days: number; chosen: boolean };
-  anchors: { wake: string; home: string };
-  messages: number; unreadMessages: number; reminder: string | null;
-};
+// Antwort-Formen aus dem gemeinsamen Vertrag (nur Typen, kein Code im Bundle).
+export type { PatientHome as Home, Timeline } from '../../contract';
 
 const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 const pad = (n: number) => String(n).padStart(2, '0');

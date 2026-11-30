@@ -1,6 +1,7 @@
 import { api, fmtDT } from '../api';
 import { useLoad, type Ctx } from '../App';
 import { statusPill } from './Versand';
+import type { BtmRow as B } from '../../../contract';
 
 type K = {
   northStar: { pdc30: number | null; pdc90: number | null; gapDays30: number; patients: number; target: number };
@@ -83,7 +84,6 @@ function NorthStar({ k }: { k: K }) {
   );
 }
 
-type B = { no: string; formNo: string; patient: string; medication: string; months: number; pharmacy: string; shippedAt: string; status: string; flags: string[] };
 
 export function Btm({ ctx }: { ctx: Ctx }) {
   const { data, error } = useLoad<B[]>(() => api('/btm'), []);

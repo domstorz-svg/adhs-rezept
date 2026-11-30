@@ -7,7 +7,7 @@ import { decrypt, encJson, encrypt, newToken, sha256 } from '../crypto.js';
 import { audit, type Actor } from '../audit.js';
 import { HttpError, parse } from '../http.js';
 import { requirePatient } from '../patientAuth.js';
-import { CHECKIN, CONTROL_INTERVAL_DAYS, DAY, EARLY_ORDER_DAYS, REMIND_AT_DAYS, controlDue, orderNo, supplyDays, tabletsLeft } from '../domain.js';
+import { CHECKIN, CONTROL_INTERVAL_DAYS, DAY, REMIND_AT_DAYS, controlDue, orderNo, supplyDays, tabletsLeft } from '../domain.js';
 import { OPEN_STATES, events, logEvent, transition } from '../orderState.js';
 import { supply } from '../supply.js';
 import { orderFlags, prepareFor, sendPrepared } from '../autopilot.js';
