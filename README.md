@@ -108,6 +108,7 @@ Bekannte Restrisiken (vor Pilot klären):
 - **Fremde Bestellungen** liefern 404 statt 403.
 - **TRUST_PROXY=true** bleibt möglich, warnt aber; empfohlen ist die Proxy-IP.
 - **Formular-Layout**: Die Feldpositionen im Sammeldruck (`api/src/printBatch.ts`, `FORM`) sind ein Platzhalter. Das echte amtliche Formular lag nicht vor; vor dem Einsatz mit einem Original abgleichen. Der Strichcode trägt nur die Bestellnummer, keine Patientendaten.
+- **Einnahme-Erinnerung** (PR 11) ist standardmässig aus; die Person schaltet sie unter «Ich» ein. Tägliche Pushs sind persönlicher als die Bestell-Erinnerung, deshalb kein Opt-out-Standard.
 - **Push**: Standard `PUSH_PROVIDER=log` (nichts verlässt den Server). Der Expo-Versand ist eingebaut, aber nur mit ausdrücklicher Einstellung aktiv, weil er Dienste ausserhalb der Schweiz nutzt.
 - **Design**: Der klickbare Prototyp war von dieser Umgebung aus nicht erreichbar. Der Feinschliff folgt den Farben, Schriften und Mustern, die bereits aus dem Prototyp im Code stehen (tiefes Grün, warmes Gelb, Lexend/Outfit, «Du bist dran / Praxis ist dran», Tablettenreihe, Fokus-Karte), und gängigen ADHS-Prinzipien (Fehler verhindern, Zeit sichtbar machen, keine Beschämung, wenig Reize). Abgleich mit dem Prototyp bitte noch von Hand.
 - **Demo-Datenbank** wurde für die neuen Demo-Konten zurückgesetzt (nur Demo-Daten).
@@ -136,6 +137,7 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 | 8 | App: Status, Notfall, Mikrotexte | fertig: Statusleiste mit Zeitstempeln und Prognose aus Median-Durchlaufzeiten (inkl. Verzögerungshinweis), Notfall-Knopf unter 4 Tagen, «Tage gut versorgt» ohne Rückfall auf 0, Mikrotexte gemäss Konzept, Ausgang ohne Verbindung, Entwurf 48 h; Rate-Limit nur für die API |
 | 9 | Leitungs-Kennzahlen | fertig: Nordstern PDC (30/90 Tage, Ziel > 95 %, Tage ohne Medikament), Durchlaufzeit gesendet→bereit, Anteil Autopilot, Notfälle pro Monat, Zeit pro Routine-Freigabe, Vorrat bei Bestellung; Ziel erreicht/verfehlt als Text |
 | 10 | Barrierefreiheit (WCAG 2.2 AA) | fertig: axe-core-Prüfung aller App-Bildschirme und Cockpit-Bereiche inkl. Dialoge, Touch-Ziele ≥ 48 px in der App (≥ 24 px Cockpit), Screenreader-Namen und -Rollen, dekorative Zeichen versteckt, Kontraste nachgeschärft, Cockpit-Schrift in rem (folgt der Browser-Einstellung, 200 % ohne seitliches Scrollen), Sprunglink, «Bewegung reduzieren» geprüft |
+| 11 (Zusatz) | Tägliche Einnahme-Erinnerung | fertig: Uhrzeit wählbar (Standard 07:30), optional zweite Dosis (nur wenn der Plan eine hat), Push «Guten Morgen ☀️ Kurz an dich denken» ohne Medikament, «Genommen» zählt den Vorrat mit (auch früher eingenommen, ohne Doppelzählung), «Heute ausgelassen» neutral, nichts notiert = kein Vorwurf, Ruhezeit 21–7, Europe/Zurich, eigener Sender ohne Tageslimit der Leiter |
 
 ## Zusammenfassung Nachtarbeit (29./30.11.2026)
 

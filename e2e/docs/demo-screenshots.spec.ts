@@ -160,6 +160,12 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await app.getByRole('tab', { name: /Ich/ }).click();
   await expect(app.getByText('Angemeldete Geräte')).toBeVisible();
   await shot(app, 'app-13-ich', true);
+  // Tägliche Einnahme einschalten und auf «Heute» notieren
+  await app.getByText('Einschalten', { exact: true }).last().click();
+  await expect(app.getByText(/Eine kurze Erinnerung, ohne Medikamentenname/)).toBeVisible();
+  await app.getByRole('tab', { name: /Heute/ }).click();
+  await expect(app.getByText('Genommen', { exact: true })).toBeVisible();
+  await shot(app, 'app-14-einnahme');
   await appCtx.close();
 
   // Autopilot: Luca hat 9 Tage Vorrat und einen früheren Check-in → fertig vorbereitet, ein Tipp.

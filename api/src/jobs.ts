@@ -3,13 +3,16 @@ import { tx } from './db.js';
 import { expireStale } from './orderState.js';
 import { prepareAll } from './autopilot.js';
 import { planAll, sendDue } from './reminders.js';
+import { planIntakeAll, sendIntake } from './intake.js';
 
 export async function runJobs() {
   const stale = await tx((c) => expireStale(c));
   const ap = await prepareAll();
   const planned = await planAll();
   const pushes = await sendDue();
-  return { stale, ...ap, planned, pushes };
+  const intakePlanned = await planIntakeAll();
+  const intakePushes = await sendIntake();
+  return { stale, ...ap, planned, pushes, intakePlanned, intakePushes };
 }
 
 /** Startet den Takt (Standard alle 5 Minuten). Fehler landen im Log, der Server läuft weiter. */

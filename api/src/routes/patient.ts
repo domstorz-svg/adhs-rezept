@@ -14,6 +14,7 @@ import { orderFlags, prepareFor, sendPrepared } from '../autopilot.js';
 import { SNOOZE, cancelPending, planFor, snooze } from '../reminders.js';
 import { isExpoToken } from '../push.js';
 import { practiceMedians, timeline } from '../forecast.js';
+import { INTAKE_TIMES, doses as planDoses, planIntake, recordIntake, today as intakeToday } from '../intake.js';
 
 /** Notfall-Knopf erscheint unter so vielen Tagen Vorrat. */
 export const EMERGENCY_BELOW_DAYS = 4;
@@ -131,7 +132,7 @@ export async function patientRoutes(app: FastifyInstance) {
     r.get('/api/patient/home', async (req) => {
       const pid = req.patient!.patient_id;
       // Autopilot sofort prüfen (zusätzlich zum Job), damit die vorbereitete Bestellung beim Öffnen da ist.
-      await tx(async (c) => { await prepareFor(c, pid); await planFor(c, pid); });
+      await tx(async (c) => { await prepareFor(c, pid); await planFor(c, pid); await planIntake(c, pid); });
       const p = await one(
         `select p.*, ph.name pharmacy, d.display_name doctor, m.id med_id, m.name med, m.dose_schema, m.tablets_per_day, m.tablets_on_hand, m.counted_at, m.pause_weekdays
            from patient p join pharmacy ph on ph.id = p.pharmacy_id join staff_user d on d.id = p.doctor_id join medication m on m.patient_id = p.id
@@ -154,6 +155,7 @@ export async function patientRoutes(app: FastifyInstance) {
         // «Tage gut versorgt»: fällt nie auf 0. Nach einer Lücke beginnt ein neuer Abschnitt, die Gesamtsumme bleibt.
         care: { totalDays: p.covered_days_before + Math.floor((Date.now() - new Date(p.supply_ok_since).getTime()) / DAY), since: p.supply_ok_since, newSection: p.covered_days_before > 0 },
         emergencyAvailable: days < EMERGENCY_BELOW_DAYS,
+        intake: await intakeToday(pool, pid),
         controlDueBy: p.last_control_at ? new Date(new Date(p.last_control_at).getTime() + CONTROL_INTERVAL_DAYS * DAY).toISOString() : null,
         controlDue: controlDue(p.last_control_at),
         nextAppointment: appt ? { at: appt.starts_at, minutes: appt.minutes, kind: appt.kind } : null,
@@ -244,6 +246,32 @@ export async function patientRoutes(app: FastifyInstance) {
           await cancelPending(c, pid, 'Bestellt');
         }
         await audit(c, actor, 'order.emergency', 'patient', req.patient!.ref, { days }, req.ip);
+        return { ok: true };
+      });
+    });
+
+    // Tägliche Einnahme: «Genommen» oder «Heute ausgelassen». Der Vorrat zählt mit. Nichts notiert = kein Vorwurf.
+    r.post('/api/patient/intake', async (req) => {
+      const b = parse(z.object({ dose: z.union([z.literal(1), z.literal(2)]), taken: z.boolean() }), req.body);
+      return tx(async (c) => {
+        const res = await recordIntake(c, req.patient!.patient_id, b.dose, b.taken);
+        if (!res.already) await audit(c, await actorOf(req), b.taken ? 'intake.taken' : 'intake.skipped', 'patient', req.patient!.ref, { dose: b.dose }, req.ip);
+        return { ok: true, ...res };
+      });
+    });
+
+    // Einstellung: Erinnerung an/aus, Uhrzeit (Standard 07:30), optional zweite Dosis (nur wenn der Plan eine hat).
+    r.post('/api/patient/intake-settings', async (req) => {
+      const b = parse(z.object({ enabled: z.boolean(), time1: z.enum(INTAKE_TIMES), time2: z.enum(INTAKE_TIMES).nullable() }), req.body);
+      const pid = req.patient!.patient_id;
+      return tx(async (c) => {
+        const m = await one('select dose_schema, tablets_per_day from medication where patient_id = $1', [pid], c);
+        if (b.time2 && planDoses(m.dose_schema, m.tablets_per_day).length < 2) throw new HttpError(400, 'Dein Plan hat nur eine Einnahme pro Tag.', 'NO_SECOND_DOSE');
+        if (b.time2 && b.time2 <= b.time1) throw new HttpError(400, 'Die zweite Erinnerung kommt nach der ersten.', 'VALIDATION');
+        await c.query('update patient set intake_enabled = $2, intake_time1 = $3, intake_time2 = $4 where id = $1', [pid, b.enabled, b.time1, b.time2]);
+        await c.query(`update notification set cancelled_at = now(), cancel_reason = 'Einstellung geändert' where patient_id = $1 and kind = 'INTAKE' and sent_at is null and cancelled_at is null`, [pid]);
+        await planIntake(c, pid);
+        await audit(c, await actorOf(req), 'settings.intake', 'patient', req.patient!.ref, { enabled: b.enabled, time1: b.time1, time2: b.time2 }, req.ip);
         return { ok: true };
       });
     });

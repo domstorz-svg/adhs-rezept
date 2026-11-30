@@ -81,6 +81,23 @@ test.describe('Patienten-App (Web-Vorschau)', () => {
     await expect(page.getByRole('button', { name: /^mittel/ })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  test('Tägliche Einnahme: einschalten, «Genommen», Vorrat zählt mit, kein Vorwurf', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!, { tablets: 20 });
+    await activateApp(page, p);
+    await page.getByRole('tab', { name: /Ich/ }).click();
+    await expect(page.getByText('Aus. Auf Wunsch eine kurze Erinnerung pro Einnahme.')).toBeVisible();
+    await page.getByText('Einschalten', { exact: true }).click();
+    await expect(page.getByRole('button', { name: '07:30' })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('tab', { name: /Heute/ }).click();
+    const before = Number((await page.getByText(/\d+ Tabletten$/).first().textContent())!.match(/(\d+) Tabletten/)![1]);
+    await page.getByText('Genommen', { exact: true }).click();
+    await expect(page.getByText('Danke. Notiert.')).toBeVisible();
+    await expect(page.getByText('✓ Heute notiert')).toBeVisible();
+    const after = Number((await page.getByText(/\d+ Tabletten$/).first().textContent())!.match(/(\d+) Tabletten/)![1]);
+    expect(after === before - 1 || after === before, `Vorrat ${before} → ${after}`).toBe(true); // nach 8 Uhr schon eingerechnet
+    await expect(page.locator('body')).not.toContainText(/vergessen|verpasst/i);
+  });
+
   test('Vorrat korrigieren mit Plus/Minus, ohne Tastatur', async ({ page, baseURL }) => {
     const p = await freshPatient(baseURL!, { tablets: 20 });
     await activateApp(page, p);

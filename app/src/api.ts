@@ -42,6 +42,7 @@ export type Home = {
     timeline: Timeline | null; emergency: boolean } | null;
   care: { totalDays: number; since: string; newSection: boolean };
   emergencyAvailable: boolean;
+  intake: { enabled: boolean; time1: string; time2: string | null; secondPossible: boolean; pauseToday: boolean; doses: { dose: 1 | 2; time: string | null; state: 'open' | 'taken' | 'skipped' }[] };
   autopilot: { on: boolean; days: number; chosen: boolean };
   anchors: { wake: string; home: string };
   messages: number; unreadMessages: number; reminder: string | null;

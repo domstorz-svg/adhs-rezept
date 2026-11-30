@@ -186,6 +186,7 @@ function HomeTab({ home, reload, go, onStart, onPicked, onSent, toast }: { home:
           </View>
         )}
       </View>
+      {home.intake.enabled && home.intake.doses.length > 0 && <Intake home={home} reload={reload} toast={toast} />}
       {card}
       {showEmergency && <Emergency reload={reload} toast={toast} />}
       {home.supplyCheck.due && (!o || ['ABGEGEBEN', 'ABGELEHNT', 'ZURUECKGEZOGEN', 'VERFALLEN'].includes(o.status)) && <SupplyCheck home={home} reload={reload} toast={toast} />}
@@ -267,6 +268,36 @@ function DayStepper({ value, onChange }: { value: number; onChange: (n: number) 
       <Text accessibilityLabel={`${value} Tage`} style={[m.q, { color: C.ink, minWidth: 110, textAlign: 'center' }]}>{value} Tage</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Einen Tag mehr" disabled={value >= 14} onPress={() => onChange(Math.min(14, value + 1))} style={[m.stepBtn, value >= 14 && { opacity: 0.4 }]}><Text style={m.stepBtnTxt}>+</Text></Pressable>
     </View>
+  );
+}
+
+/** Tägliche Einnahme: ein Tipp «Genommen», der Vorrat zählt mit. Keine Schuld-Texte: offen ist einfach offen. */
+function Intake({ home, reload, toast }: { home: Home; reload: () => void; toast: (t: string) => void }) {
+  const open = home.intake.doses.find((d) => d.state === 'open');
+  const [busy, setBusy] = useState(false);
+  const note = async (taken: boolean) => {
+    if (!open || busy) return;
+    setBusy(true);
+    try {
+      await api('/intake', { dose: open.dose, taken });
+      toast(taken ? 'Danke. Notiert.' : 'Okay, notiert. Die Tablette bleibt im Vorrat.');
+      reload();
+    } catch (e) { toast((e as ApiError).message); } finally { setBusy(false); }
+  };
+  if (!open) {
+    return (
+      <View style={m.intakeDone} accessibilityRole="text">
+        <T style={{ color: '#fff' }}>✓ Heute notiert</T>
+      </View>
+    );
+  }
+  const label = home.intake.doses.length > 1 ? (open.dose === 1 ? 'Erste Einnahme' : 'Zweite Einnahme') : 'Heute';
+  return (
+    <Card>
+      <T style={m.lbl}>{label}{open.time ? ` · ${open.time}` : ''}</T>
+      <Cta sun label={busy ? 'Wird notiert …' : 'Genommen'} hint="Vorrat zählt mit" onPress={() => note(true)} disabled={busy} />
+      <Pressable accessibilityRole="button" onPress={() => note(false)} style={m.linkBtn}><T style={m.link}>Heute ausgelassen</T></Pressable>
+    </Card>
   );
 }
 
@@ -456,6 +487,33 @@ function Nachrichten({ reload, toast }: { reload: () => void; toast: (t: string)
   );
 }
 
+/** Tägliche Einnahme-Erinnerung: Uhrzeit (Standard 07:30), optional zweite Dosis. Push ohne Medikamentenname. */
+function IntakeSettings({ home, reload, toast }: { home: Home; reload: () => void; toast: (t: string) => void }) {
+  const it = home.intake;
+  const save = async (enabled: boolean, time1: string, time2: string | null) => {
+    try { await api('/intake-settings', { enabled, time1, time2 }); reload(); } catch (e) { toast((e as ApiError).message); }
+  };
+  return (
+    <Card>
+      <T style={m.lbl}>Tägliche Einnahme</T>
+      <T style={m.hint}>{it.enabled ? 'Eine kurze Erinnerung, ohne Medikamentenname. In der App ein Tipp «Genommen».' : 'Aus. Auf Wunsch eine kurze Erinnerung pro Einnahme.'}</T>
+      {it.enabled && (
+        <>
+          <T style={{ fontFamily: F.textSemi }}>Erinnern um</T>
+          <View style={m.later}>{['07:00', '07:30', '08:00', '09:00'].map((t) => <Chip key={t} label={t} selected={it.time1 === t} onPress={() => save(true, t, it.time2)} />)}</View>
+          {it.secondPossible && (
+            <>
+              <T style={{ fontFamily: F.textSemi }}>Zweite Einnahme</T>
+              <View style={m.later}>{[null, '12:00', '13:00', '14:00'].map((t) => <Chip key={t ?? 'aus'} label={t ?? 'Aus'} selected={it.time2 === t} onPress={() => save(true, it.time1, t)} />)}</View>
+            </>
+          )}
+        </>
+      )}
+      <Cta label={it.enabled ? 'Ausschalten' : 'Einschalten'} onPress={() => save(!it.enabled, it.time1, it.enabled ? it.time2 : null)} />
+    </Card>
+  );
+}
+
 /** Erinnerungen an Alltags-Ankern statt Uhrzeit (G6). Je höchstens 4 Möglichkeiten (G1). */
 function AnchorSettings({ home, reload, toast }: { home: Home; reload: () => void; toast: (t: string) => void }) {
   const save = async (wake: string, at: string) => {
@@ -508,6 +566,7 @@ function Profil({ home, reload, onLogout, toast }: { home: Home; reload: () => v
       </Card>
       <AutopilotSettings home={home} reload={reload} toast={toast} />
       <AnchorSettings home={home} reload={reload} toast={toast} />
+      <IntakeSettings home={home} reload={reload} toast={toast} />
       <Card>
         <T style={m.lbl}>Vorrat stimmt nicht?</T>
         <T style={m.hint}>Zähl kurz nach. Die App rechnet mit {home.medication.tabletsLeft} Tabletten.</T>
@@ -556,6 +615,7 @@ const m = StyleSheet.create({
   composeInput: { borderWidth: 1, borderColor: C.lineD, borderRadius: 18, padding: 14, color: '#fff', fontFamily: F.text, fontSize: 16, minHeight: 80, textAlignVertical: 'top' },
   linkBtn: { alignSelf: 'center', minHeight: 48, justifyContent: 'center', paddingHorizontal: 12 },
   link: { fontFamily: F.textSemi, color: C.forest3, textDecorationLine: 'underline', fontSize: 16 },
+  intakeDone: { alignSelf: 'flex-start', borderWidth: 1, borderColor: C.lineD, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, minHeight: 40, justifyContent: 'center' },
   emergency: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: C.sun, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 14, minHeight: 56 },
   resume: { backgroundColor: C.sun, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, minHeight: 48, justifyContent: 'center' },
   stepBtn: { width: 56, height: 56, borderRadius: 28, borderWidth: 1, borderColor: C.line, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },

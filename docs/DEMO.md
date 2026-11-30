@@ -140,6 +140,12 @@ Hinter jedem Schritt steht die Zustandsmaschine des Bestellkerns (`api/src/order
 | <img src="screenshots/app-12-nachrichten.png" width="240" alt="Nachrichten"> | **Nachrichten**: sicher zwischen Patientin und Praxis, verschlüsselt gespeichert, keine Mail. |
 | <img src="screenshots/app-13-ich.png" width="240" alt="Ich"> | **Ich**: Medikament, Autopilot, **Erinnerungen** (Anker «nach dem Aufstehen» und «wenn ich zu Hause bin»), Vorrat korrigieren, angemeldete Geräte, **Alle Geräte abmelden**, **App sperren**. |
 
+**Tägliche Einnahme** (unter **Ich** einschalten, Standard 07:30, bei Plänen wie 1-1-0 optional eine zweite Uhrzeit): Der Push sagt nur «Guten Morgen ☀️ Kurz an dich denken». Auf **Heute** genügt ein Tipp **Genommen**, der Vorrat zählt mit. **Heute ausgelassen** lässt die Tablette im Vorrat. Wer nichts tippt, bekommt keinen Vorwurf: Am nächsten Tag ist der Punkt einfach wieder offen.
+
+| | |
+|---|---|
+| <img src="screenshots/app-14-einnahme.png" width="240" alt="Einnahme notieren"> | Oben auf **Heute**: Uhrzeit, **Genommen** («Vorrat zählt mit»), **Heute ausgelassen**. Danach «✓ Heute notiert». |
+
 **Erinnerungs-Leiter** (läuft im Hintergrund, alle 5 Minuten): 10 Tage vor leer ein Push am Morgen-Anker, 7 Tage eine Zahl auf dem App-Symbol, 5 Tage ein Push am Abend-Anker, 2 Tage sieht die MPA die Person im Cockpit. Höchstens eine Erinnerung pro Tag, nie zwischen 21 und 7 Uhr, Schluss sobald bestellt ist. Der Push sagt nur «Es gibt etwas Neues in der App.». In der Demo werden Pushs nicht verschickt, sondern nur protokolliert (`PUSH_PROVIDER=expo` schaltet den Versand ein).
 
 ## 6. Praxisleitung und Admin

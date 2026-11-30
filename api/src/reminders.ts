@@ -98,12 +98,13 @@ export async function notifyStatus(c: Q, patientId: string, now: Date = new Date
 export async function sendDue(now: Date = new Date(), provider: PushProvider = pushProvider()) {
   if (isQuiet(now)) return 0;
   const patients = await q<{ patient_id: string }>(
-    `select distinct patient_id from notification where sent_at is null and cancelled_at is null and due_at <= $1`, [now]);
+    `select distinct patient_id from notification where kind <> 'INTAKE' and sent_at is null and cancelled_at is null and due_at <= $1`, [now]);
   let pushes = 0;
   for (const { patient_id } of patients) {
     pushes += await tx(async (c) => {
       await c.query('select id from patient where id = $1 for update', [patient_id]);
-      const due = await q(`select * from notification where patient_id = $1 and sent_at is null and cancelled_at is null and due_at <= $2 order by due_at, id`, [patient_id, now], c);
+      // Einnahme-Erinnerungen haben einen eigenen Sender (intake.ts) und zählen nicht zum Tageslimit der Leiter.
+      const due = await q(`select * from notification where patient_id = $1 and kind <> 'INTAKE' and sent_at is null and cancelled_at is null and due_at <= $2 order by due_at, id`, [patient_id, now], c);
       const ordered = await one(`select 1 from rx_order where patient_id = $1 and status in ('GESENDET','KONTROLLE','FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN')`, [patient_id], c);
       const tokens = (await q(`select push_token from patient_device where patient_id = $1 and revoked_at is null and push_token is not null`, [patient_id], c)).map((r) => r.push_token as string);
       const mark = (id: number) => c.query('update notification set sent_at = $2 where id = $1', [id, now]);
