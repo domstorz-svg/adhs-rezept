@@ -1,5 +1,5 @@
 // Fokus-Strasse («Nie wieder leer», Kapitel 05): Sortierung nach Risiko, deterministisch und für die Ärztin einsehbar.
-// Notfall > Auffälligkeit > Routine; innerhalb der Spur nach Restvorrat. Jede Einordnung nennt ihre Gründe
+// Notfall > Bitte ansehen > Routine; innerhalb der Spur nach Restvorrat. Jede Einordnung nennt ihre Gründe
 // («Warum steht das oben?»). Prüft Organisation, nie Therapie: keine Dosis- oder Diagnosevorschläge.
 import { CHECKIN_OK } from './domain.js';
 
