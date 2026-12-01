@@ -79,11 +79,11 @@ Im Cockpit als **Dr. med. A. Keller** (`keller@demo.example`) anmelden.
 <img src="screenshots/cockpit-01-login.png" width="640" alt="Anmeldung mit Demo-Konten">
 
 1. Demo-Konto **Dr. med. A. Keller** anklicken, **Weiter**, dann **«Demo: Code ohne App anzeigen»** und **Anmelden**.
-2. **Freigaben** öffnet sich als **Fokus-Strasse**: links die Warteschlange nach Ampel (**Notfall** ≤ 3 Tage oder Notfall-Knopf, **Auffälligkeit**, **Routine**), in der Mitte genau eine Entscheidung, rechts nur Kontext, der die Entscheidung ändert. **Warum steht das oben?** nennt die Gründe, deterministisch und nachvollziehbar.
+2. **Freigaben** öffnet sich als **Fokus-Strasse**: links die Warteschlange nach Ampel (**Notfall** ≤ 3 Tage oder Notfall-Knopf, **Bitte ansehen** (Angabe der Person), **Routine**), in der Mitte genau eine Entscheidung, rechts nur Kontext, der die Entscheidung ändert. **Warum steht das oben?** nennt die Gründe, deterministisch und nachvollziehbar.
 
    <img src="screenshots/cockpit-03-fokus.png" width="640" alt="Fokus-Strasse">
 
-3. **Routine-Stapel**: Fälle ohne jede Auffälligkeit (gleiches Medikament und Dosis, Check-in unauffällig, Kontrolle nicht fällig, Intervall normal) als Tabelle. Jede Zeile wird einzeln mit **F** freigegeben, ↑/↓ wählt die Zeile. Es gibt bewusst keinen Knopf «alle freigeben». In der Demo: Tim W. und Lea H.
+3. **Routine-Stapel**: Fälle ohne jede Abweichung (gleiches Medikament und Dosis, Check-in unauffällig, Kontrolle nicht fällig, Intervall normal) als Tabelle. Jede Zeile wird einzeln mit **F** freigegeben, ↑/↓ wählt die Zeile. Es gibt bewusst keinen Knopf «alle freigeben». In der Demo: Tim W. und Lea H.
 
    <img src="screenshots/cockpit-02-routine-stapel.png" width="640" alt="Routine-Stapel">
 

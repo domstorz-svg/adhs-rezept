@@ -32,7 +32,7 @@ Dieser Wortlaut gehört in: App-Store-Beschreibung, Website, Nutzungsbedingungen
 
 ## 4. Empfehlungen an die Entwicklung
 
-1. Im Cockpit die Spur «Auffälligkeit» als **«Bitte ansehen (Angabe der Person)»** bezeichnen und im Tooltip sagen, dass nur die Antworten der Person angezeigt werden. Keine Gewichtung zwischen Symptomen.
+1. ✅ *Umgesetzt (Dezember 2026):* Im Cockpit heisst die Spur jetzt **«Bitte ansehen»**, der Tooltip sagt, dass nur die Antworten der Person angezeigt werden. Keine Gewichtung zwischen Symptomen. Regeltitel: «Bitte ansehen: Angabe der Person im Check-in».
 2. Neue Regeln in `api/src/rules/` nur mit formalen Kriterien (Fristen, Zählungen, Status). Jede neue Regel kurz gegen diese Tabelle prüfen; die Regel-Version steht im Protokoll.
 3. Keine Funktion bauen, die aus Check-in-Antworten oder Einnahmen eine Empfehlung ableitet (z. B. «Dosis erhöhen», «Arzt kontaktieren wegen Nebenwirkung X»). Das wäre MP Klasse IIa oder höher (MDR Regel 11).
 4. Texte der App (Mikrotexte) gegen die Zweckbestimmung lesen lassen.

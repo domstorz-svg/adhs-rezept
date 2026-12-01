@@ -7,10 +7,12 @@ import type { Lane, OpenOrder as Order } from '../../../contract';
 // rechts nur Kontext, der die Entscheidung ändert. Routine-Fälle als Stapel-Tabelle mit Einzelfreigabe pro Zeile.
 // Keine Sammelfreigabe: jede Verschreibung bleibt eine einzelne ärztliche Entscheidung.
 
-const LANES: { key: Lane; label: string; cls: string }[] = [
-  { key: 'NOTFALL', label: 'Notfall', cls: 'crit' },
-  { key: 'AUFFAELLIG', label: 'Auffälligkeit', cls: 'warn' },
-  { key: 'ROUTINE', label: 'Routine', cls: 'ok' },
+// «Bitte ansehen» statt «Auffälligkeit» (docs/recht/ZWECKBESTIMMUNG.md): die Spur zeigt nur, was die Person selbst angegeben hat,
+// ohne Gewichtung zwischen Symptomen. Organisatorische Sortierung, keine medizinische Bewertung.
+const LANES: { key: Lane; label: string; cls: string; hint: string }[] = [
+  { key: 'NOTFALL', label: 'Notfall', cls: 'crit', hint: 'Vorrat reicht höchstens 3 Tage, oder die Person hat den Notfall-Knopf benutzt.' },
+  { key: 'AUFFAELLIG', label: 'Bitte ansehen', cls: 'warn', hint: 'Angabe der Person im Check-in oder eine Abweichung zur letzten Bestellung. Angezeigt werden nur die Antworten der Person, keine Bewertung.' },
+  { key: 'ROUTINE', label: 'Routine', cls: 'ok', hint: 'Gleiches Medikament und gleiche Dosis, Check-in ohne Angaben, Kontrolle nicht fällig, Intervall normal.' },
 ];
 const laneOf = (l: Lane) => LANES.find((x) => x.key === l)!;
 const urg = (d: number) => (d <= 4 ? 'crit' : d <= 7 ? 'warn' : 'ok');
@@ -132,7 +134,7 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
     <div className="mhead">
       <div>
         <h2>Freigaben</h2>
-        <p className="sub">{data ? `Heute · ${open.length} offen · ~${estimate(open)} Min.` : 'Dringendste zuerst.'} Notfall, dann Auffälligkeit, dann Routine.</p>
+        <p className="sub">{data ? `Heute · ${open.length} offen · ~${estimate(open)} Min.` : 'Dringendste zuerst.'} Notfall, dann «Bitte ansehen», dann Routine.</p>
       </div>
       <div className="inline">
         <div className="seg" role="group" aria-label="Ansicht">
@@ -162,7 +164,7 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
     <>{head}{undoBar}
       {!routine.length ? <div className="zero"><h3>Kein <b>Routine-Fall.</b></h3><p>Alle offenen Bestellungen brauchen einen genaueren Blick. Zur <button className="linkbtn" onClick={() => setMode('fokus')}>Fokus-Ansicht</button>.</p></div> : (
         <>
-          <p className="note" style={{ margin: 0 }}>Nur Fälle ohne jede Auffälligkeit: gleiches Medikament und gleiche Dosis, Check-in unauffällig, Kontrolle nicht fällig, Intervall normal. Jede Zeile einzeln mit <kbd>F</kbd> freigeben, <kbd>↑</kbd> <kbd>↓</kbd> wählen.</p>
+          <p className="note" style={{ margin: 0 }}>Nur Fälle ohne jede Abweichung: gleiches Medikament und gleiche Dosis, Check-in ohne Angaben, Kontrolle nicht fällig, Intervall normal. Jede Zeile einzeln mit <kbd>F</kbd> freigeben, <kbd>↑</kbd> <kbd>↓</kbd> wählen.</p>
           <div className="tablebox"><table className="stack" aria-label="Routine-Stapel">
             <thead><tr><th>Patient</th><th>Medikament</th><th>Vorrat bis</th><th>Check-in</th><th>Apotheke</th><th></th></tr></thead>
             <tbody>{routine.map((o) => (
@@ -194,7 +196,7 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
             if (!items.length) return null;
             return (
               <div key={l.key} className="qlane">
-                <span className={`qlabel q-${l.cls}`}>{l.label} · {items.length}</span>
+                <span className={`qlabel q-${l.cls}`} title={l.hint}>{l.label} · {items.length}</span>
                 {items.map((x) => (
                   <button key={x.id} className="qitem" aria-current={x.id === o.id ? 'true' : undefined} onClick={() => setSelected(x.id)}>
                     <span className={`stripe s-${l.cls}`} />
@@ -207,7 +209,7 @@ export function Freigaben({ ctx }: { ctx: Ctx }) {
         </nav>
         <article className="focus" key={o.id} aria-label={`Bestellung ${o.no}`}>
           <div className="fleft">
-            <div className="ftop"><span className={`pill p-${lane.cls === 'ok' ? 'ok' : lane.cls}`}>{lane.label}</span><span className="of">{o.no} · {open.indexOf(o) + 1} von {open.length} · eingegangen {fmtDT(o.createdAt).split(', ')[1]}</span></div>
+            <div className="ftop"><span className={`pill p-${lane.cls === 'ok' ? 'ok' : lane.cls}`} title={lane.hint}>{lane.label}</span><span className="of">{o.no} · {open.indexOf(o) + 1} von {open.length} · eingegangen {fmtDT(o.createdAt).split(', ')[1]}</span></div>
             <div><div className="fname">{o.patient.name}</div><div className="fmed">{o.medication}, {o.dose} · {o.months === 3 ? '3 Monate gewünscht' : '1 Monat'} · {o.patient.pharmacy}</div></div>
             <div className="urg"><span className={`days ${urg(o.supplyDays)}`}>{o.supplyDays}</span><small>Tage Vorrat<br />reicht bis {until(o)}</small></div>
             {o.warnings.filter((w) => w.level !== 'INFO').map((w) => (

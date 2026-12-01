@@ -2,7 +2,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { pool, q, tx } from '../../db.js';
-import { decrypt } from '../../crypto.js';
+import { decJson, decrypt } from '../../crypto.js';
 import { ctx } from '../../fields.js';
 import { audit } from '../../audit.js';
 import { HttpError, parse } from '../../http.js';
@@ -72,6 +72,37 @@ export async function careRoutes(r: FastifyInstance) {
       await audit(c, actorOf(req), 'message.sent', 'patient', p.ref, {}, req.ip);
       return { ok: true };
     });
+  });
+
+  // ---- Auskunft (revDSG Art. 25): alle Daten einer Person, entschlüsselt, als JSON ----
+  // Zugangs- und Sitzungs-Hashes bleiben draussen (keine Personendaten, nur Sicherheitsmerkmale).
+  r.get('/api/staff/patients/:id/export', { preHandler: allow('ARZT', 'MPA') }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const p = await patientInScope(pool, id, req.staff!);
+    const site = await q('select s.name site, ph.name pharmacy, d.display_name doctor from site s, pharmacy ph, staff_user d where s.id = $1 and ph.id = $2 and d.id = $3', [p.site_id, p.pharmacy_id, p.doctor_id]);
+    const [meds, orders, messages, slots, reminders, devices, intake, log] = await Promise.all([
+      q('select * from medication where patient_id = $1', [id]),
+      q('select * from rx_order where patient_id = $1 order by created_at', [id]),
+      q('select m.*, s.display_name staff from message m left join staff_user s on s.id = m.staff_id where patient_id = $1 order by created_at', [id]),
+      q('select starts_at, minutes, kind, booked_at from appointment_slot where patient_id = $1 order by starts_at', [id]),
+      q('select remind_at, kind, done, created_at from reminder where patient_id = $1 order by remind_at', [id]),
+      q('select name, created_at, last_seen_at, revoked_at from patient_device where patient_id = $1 order by created_at', [id]),
+      q('select day, dose, taken, at from intake_log where patient_id = $1 order by day, dose', [id]),
+      q(`select at, actor_label, action from audit_log where entity = 'patient' and entity_id = $1 order by id`, [p.ref]),
+    ]);
+    const data = {
+      erstellt: new Date().toISOString(),
+      hinweis: 'Auskunft nach Art. 25 revDSG. Enthält alle in der Plattform gespeicherten Daten zu dieser Person.',
+      person: { ref: p.ref, name: name(p.name_enc, id), geburtsjahr: Number(decrypt(p.birth_year_enc, ctx.birthYear(id))), ...site[0], letzteKontrolle: p.last_control_at, aktiviert: p.activated_at, erfasst: p.created_at, einnahmeErinnerung: p.intake_enabled ? [p.intake_time1, p.intake_time2].filter(Boolean) : null },
+      medikamente: meds.map((m) => ({ name: decrypt(m.name_enc, ctx.medication(id)), dosierung: m.dose_schema, tablettenProTag: Number(m.tablets_per_day), vorrat: Number(m.tablets_on_hand), gezaehlt: m.counted_at })),
+      bestellungen: orders.map((o) => ({ nr: o.no, medikament: decrypt(o.medication_name_enc, ctx.medication(id)), monate: o.months, status: o.status, checkin: decJson(o.checkin_enc, ctx.checkin(id)), ablehnungsgrund: o.reject_reason_enc ? decrypt(o.reject_reason_enc, ctx.rejectReason(id)) : null, bestellt: o.created_at, entschieden: o.decided_at, versendet: o.shipped_at, bereit: o.ready_at, abgeholt: o.picked_up_at })),
+      nachrichten: messages.map((m) => ({ von: m.from_patient ? 'Patient' : (m.staff ?? 'Praxis'), text: decrypt(m.body_enc, ctx.message(id)), am: m.created_at, gelesen: m.read_at })),
+      termine: slots, erinnerungen: reminders, geraete: devices, einnahmen: intake,
+      zugriffe: log.map((l) => ({ am: l.at, wer: l.actor_label, was: l.action })),
+    };
+    await tx((c) => audit(c, actorOf(req), 'patient.exported', 'patient', p.ref, {}, req.ip));
+    reply.header('content-disposition', `attachment; filename="auskunft-${p.ref}.json"`);
+    return data;
   });
 
 }
