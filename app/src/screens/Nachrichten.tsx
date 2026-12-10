@@ -1,9 +1,9 @@
 // Nachrichten an die Praxis.
 import { useCallback, useEffect, useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { api, ApiError, fmtDate, fmtTime } from '../api';
-import { C } from '../theme';
-import { Cta, T } from '../ui';
+import { AREAS, C, F } from '../theme';
+import { Cta, Field, Sign, T } from '../ui';
 import { m } from './Profil';
 
 export type Msg = { id: string; fromPatient: boolean; body: string; at: string };
@@ -18,16 +18,17 @@ export function Nachrichten({ reload, toast }: { reload: () => void; toast: (t: 
   };
   return (
     <View style={{ gap: 14 }}>
+      <Sign glyph="✉" />
       <Text accessibilityRole="header" style={m.title}>Nachrichten</Text>
-      <T style={{ color: C.mutedD }}>Sicher zwischen dir und der Praxis. Kein Gmail, keine Mail.</T>
+      <T style={m.hint}>Sicher zwischen dir und der Praxis. Kein Gmail, keine Mail.</T>
       <View style={m.compose}>
-        <TextInput value={body} onChangeText={setBody} placeholder="Frage an die Praxis" placeholderTextColor="rgba(255,255,255,0.5)" multiline maxLength={2000} style={m.composeInput} accessibilityLabel="Nachricht" />
-        <Cta sun label="Senden" onPress={send} disabled={!body.trim()} />
+        <Field value={body} onChangeText={setBody} placeholder="Deine Frage an die Praxis" multiline maxLength={2000} style={m.composeInput} accessibilityLabel="Nachricht" />
+        <Cta label="Senden" onPress={send} disabled={!body.trim()} />
       </View>
       {msgs?.map((x) => (
-        <View key={x.id} style={[m.msg, x.fromPatient && { borderColor: C.sun }]}>
-          <T style={{ color: C.mutedD, fontSize: 14 }}>{x.fromPatient ? 'Du' : 'Praxis'} · {fmtDate(x.at)} {fmtTime(x.at)}</T>
-          <T style={{ color: '#fff' }}>{x.body}</T>
+        <View key={x.id} style={m.msg}>
+          <T style={{ color: x.fromPatient ? C.sec : AREAS.wald.bft, fontSize: 16, ...(x.fromPatient ? F.text : F.textSemi) }}>{x.fromPatient ? 'Du' : 'Praxis'} · {fmtDate(x.at)} {fmtTime(x.at)}</T>
+          <T>{x.body}</T>
         </View>
       ))}
     </View>

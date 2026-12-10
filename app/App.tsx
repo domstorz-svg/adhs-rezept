@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { useFonts, Lexend_400Regular, Lexend_500Medium, Lexend_600SemiBold } from '@expo-google-fonts/lexend';
-import { Outfit_600SemiBold, Outfit_700Bold } from '@expo-google-fonts/outfit';
 import { api, setOnLocked, setToken } from './src/api';
 import { Activate, forgetDevice, loadDevice, Unlock, type Device } from './src/Onboarding';
 import { Main } from './src/Main';
@@ -12,7 +10,6 @@ type State = { kind: 'loading' } | { kind: 'activate' } | { kind: 'locked'; devi
 const LOCK_AFTER_MS = 60_000; // App sperrt sich nach 1 Minute im Hintergrund
 
 export default function App() {
-  const [fonts] = useFonts({ Lexend_400Regular, Lexend_500Medium, Lexend_600SemiBold, Outfit_600SemiBold, Outfit_700Bold });
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [toast, setToast] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -43,10 +40,10 @@ export default function App() {
   const unlocked = (token: string) => { setToken(token); setState({ kind: 'ready' }); };
   const logout = async () => { await api('/logout', {}).catch(() => {}); lock(); };
 
-  if (!fonts || state.kind === 'loading') return <View style={st.root} />;
+  if (state.kind === 'loading') return <View style={st.root} />;
   return (
     <View style={st.root}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <View style={st.phone}>
         {state.kind === 'activate' && <Activate onDone={unlocked} />}
         {state.kind === 'locked' && <Unlock device={state.device} onDone={unlocked} onReset={async () => { await forgetDevice(); setState({ kind: 'activate' }); }} />}
@@ -58,8 +55,8 @@ export default function App() {
 }
 
 const st = StyleSheet.create({
-  root: { flex: 1, backgroundColor: C.forest2, paddingTop: Platform.OS === 'web' ? 0 : 50 },
-  phone: { flex: 1, width: '100%', maxWidth: 480, alignSelf: 'center' },
+  root: { flex: 1, backgroundColor: C.paper, paddingTop: Platform.OS === 'web' ? 0 : 50 },
+  phone: { flex: 1, width: '100%', maxWidth: 520, alignSelf: 'center' },
   toast: { position: 'absolute', left: 16, right: 16, bottom: 90, alignItems: 'center' },
-  toastText: { backgroundColor: C.sun, color: C.sunInk, fontFamily: F.textSemi, fontSize: 15, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 14, overflow: 'hidden', maxWidth: 440, textAlign: 'center' },
+  toastText: { backgroundColor: C.ink, color: C.paper, ...F.textMed, fontSize: 17, paddingVertical: 14, paddingHorizontal: 18, borderRadius: 20, overflow: 'hidden', maxWidth: 440, textAlign: 'center' },
 });

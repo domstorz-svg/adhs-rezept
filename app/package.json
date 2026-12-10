@@ -3,8 +3,6 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
-    "@expo-google-fonts/lexend": "^0.4.1",
-    "@expo-google-fonts/outfit": "^0.4.3",
     "@expo/metro-runtime": "~58.0.17",
     "expo": "~58.1.0",
     "expo-font": "~58.0.12",
