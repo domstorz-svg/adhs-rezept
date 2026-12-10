@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AppState, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { clearBadge, onPush, registerPush } from './push';
 import { flush } from './outbox';
@@ -10,6 +10,15 @@ import { Done, Flow } from './screens/Flow';
 import { Termine } from './screens/Termine';
 import { Nachrichten } from './screens/Nachrichten';
 import { Profil, m } from './screens/Profil';
+// Web: die Seite selbst scrollt (statt eines inneren Scrollbereichs), sonst klemmt das Scrollen am Handy,
+// v. a. eingebettet in einem iframe. Die Tableiste bleibt unten kleben.
+const WEB = Platform.OS === 'web';
+const webSticky = { position: 'sticky', bottom: 0 } as unknown as object;
+function Scroller({ children }: { children: ReactNode }) {
+  if (WEB) return <View style={m.scroll}>{children}</View>;
+  return <ScrollView contentContainerStyle={m.scroll} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
+}
+
 export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: string) => void }) {
   const [tab, setTab] = useState<Tab>('home');
   const [view, setView] = useState<View_>({ kind: 'tab' });
@@ -35,7 +44,7 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
 
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView contentContainerStyle={m.scroll} keyboardShouldPersistTaps="handled">
+      <Scroller>
         {view.kind === 'tab' && home && !home.autopilot.chosen && <AutopilotSetup home={home} reload={load} toast={toast} />}
         {view.kind === 'flow' && home && <Flow home={home} initial={view.initial} startStep={view.step} onCancel={() => setView({ kind: 'tab' })} onSent={() => { setView({ kind: 'sent' }); load(); }} toast={toast} />}
         {view.kind === 'sent' && (
@@ -51,9 +60,9 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
         {view.kind === 'tab' && tab === 'termine' && <Termine home={home} reload={load} toast={toast} />}
         {view.kind === 'tab' && tab === 'nachrichten' && <Nachrichten reload={load} toast={toast} />}
         {view.kind === 'tab' && tab === 'profil' && home && <Profil home={home} reload={load} onLogout={onLogout} toast={toast} />}
-      </ScrollView>
+      </Scroller>
       {view.kind === 'tab' && home?.autopilot.chosen && (
-        <View style={m.tabbar} accessibilityRole="tablist">
+        <View style={[m.tabbar, WEB && webSticky]} accessibilityRole="tablist">
           {([['home', 'Heute', '◷'], ['termine', 'Termine', '▦'], ['nachrichten', 'Nachrichten', '✉'], ['profil', 'Ich', '◉']] as const).map(([k, label, icon]) => (
             <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} onPress={() => go(k)} style={m.tabBtn}>
               <View style={[m.tabCircle, tab === k && { backgroundColor: C.wald }]}>
