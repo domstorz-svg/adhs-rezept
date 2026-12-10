@@ -39,10 +39,10 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
         {view.kind === 'tab' && home && !home.autopilot.chosen && <AutopilotSetup home={home} reload={load} toast={toast} />}
         {view.kind === 'flow' && home && <Flow home={home} initial={view.initial} startStep={view.step} onCancel={() => setView({ kind: 'tab' })} onSent={() => { setView({ kind: 'sent' }); load(); }} toast={toast} />}
         {view.kind === 'sent' && (
-          <Done title={<>Gesendet. <Text style={{ color: C.sun }}>Fertig.</Text></>} text="Du musst jetzt nichts mehr tun. Wir melden uns, sobald es weitergeht." onHome={() => go('home')} />
+          <Done title="Gesendet. Fertig." text="Du musst jetzt nichts mehr tun. Wir melden uns, sobald es weitergeht." onHome={() => go('home')} />
         )}
         {view.kind === 'picked' && (
-          <Done title={<>Vorrat bis <Text style={{ color: C.sun }}>{fmtShort(view.until)}</Text></>} text={`${view.streak} Tage gut versorgt. Wir erinnern dich rechtzeitig an die nächste Bestellung.`} onHome={() => go('home')} />
+          <Done title={`Vorrat bis ${fmtShort(view.until)}`} text={`${view.streak} Tage gut versorgt. Wir erinnern dich rechtzeitig an die nächste Bestellung.`} onHome={() => go('home')} />
         )}
         {view.kind === 'tab' && home?.autopilot.chosen && tab === 'home' && <HomeTab home={home} reload={load} go={go} toast={toast}
           onStart={(initial, step) => setView({ kind: 'flow', initial, step })}
@@ -56,8 +56,10 @@ export function Main({ onLogout, toast }: { onLogout: () => void; toast: (t: str
         <View style={m.tabbar} accessibilityRole="tablist">
           {([['home', 'Heute', '◷'], ['termine', 'Termine', '▦'], ['nachrichten', 'Nachrichten', '✉'], ['profil', 'Ich', '◉']] as const).map(([k, label, icon]) => (
             <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} onPress={() => go(k)} style={m.tabBtn}>
-              <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[m.tabIcon, tab === k && { color: C.sun }]}>{icon}</Text>
-              <Text style={[m.tabText, tab === k && { color: C.sun, fontFamily: F.textSemi }]}>
+              <View style={[m.tabCircle, tab === k && { backgroundColor: C.wald }]}>
+                <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[m.tabIcon, tab === k && { color: '#fff' }]}>{icon}</Text>
+              </View>
+              <Text style={[m.tabText, tab === k && { color: C.wald, ...F.textSemi }]}>
                 {label}{k === 'nachrichten' && home?.unreadMessages ? ` (${home.unreadMessages})` : ''}
               </Text>
             </Pressable>

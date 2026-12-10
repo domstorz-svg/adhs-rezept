@@ -49,27 +49,27 @@ export function Flow({ home, initial, startStep, onCancel, onSent, toast }: { ho
       <View style={m.fhead}>
         <Pressable accessibilityRole="button" accessibilityLabel={step ? 'Zurück' : 'Abbrechen'} style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => { if (editing.current) { editing.current = false; setStep(Q.length); } else if (step === 0) { void clearDraft(); onCancel(); } else setStep(step - 1); }}><Text style={m.back}>‹ {step ? 'Zurück' : 'Abbrechen'}</Text></Pressable>
         <View style={{ alignItems: 'flex-end', gap: 6 }}>
-          <Dots total={Q.length + 1} at={step} />
+          <Dots a="see" total={Q.length + 1} at={step} />
           <Text style={m.stepTxt}>{step < Q.length ? `Frage ${step + 1} von ${Q.length}` : 'Fast fertig'}</Text>
         </View>
       </View>
       {step < Q.length ? (
         <>
-          <Text accessibilityRole="header" style={m.q}>{Q[step].t[0]}<Text style={{ fontFamily: F.displayBold, color: C.sun }}>{Q[step].t[1]}</Text>{Q[step].t[2]}</Text>
+          <Text accessibilityRole="header" style={m.q}>{Q[step].t[0]}<Text style={m.qAccent}>{Q[step].t[1]}</Text>{Q[step].t[2]}</Text>
           <View style={{ gap: 10 }}>
             {Q[step].o.map(([v, sub]) => <Tile key={v} label={v} sub={sub || undefined} selected={draft[Q[step].k] === v} onPress={() => pick(Q[step].k, v)} />)}
           </View>
         </>
       ) : (
         <>
-          <Text accessibilityRole="header" style={m.q}>Alles <Text style={{ fontFamily: F.displayBold, color: C.sun }}>richtig?</Text></Text>
+          <Text accessibilityRole="header" style={m.q}>Alles <Text style={m.qAccent}>richtig?</Text></Text>
           <View style={m.sum}>
             <Row k="Medikament" v={`${home.medication.name}, ${home.medication.dose}`} />
             {Q.map((q, i) => <Row key={q.k} k={q.k} v={draft[q.k]} onEdit={() => { editing.current = true; setStep(i); }} />)}
             <Row k="Apotheke" v={home.pharmacy} last />
           </View>
-          <T style={{ color: C.mutedD, fontSize: 14 }}>Antippen, um eine Antwort zu ändern.</T>
-          <Cta sun label={busy ? 'Wird gesendet …' : 'Senden'} hint="an deine Ärztin" onPress={send} disabled={busy} />
+          <T style={m.hint}>Antippen, um eine Antwort zu ändern.</T>
+          <Cta a="see" label={busy ? 'Wird gesendet …' : 'Senden'} hint="an deine Ärztin" onPress={send} disabled={busy} />
         </>
       )}
     </View>
@@ -77,18 +77,18 @@ export function Flow({ home, initial, startStep, onCancel, onSent, toast }: { ho
 }
 
 export function Row({ k, v, last, onEdit }: { k: string; v: string; last?: boolean; onEdit?: () => void }) {
-  const inner = <><T style={{ color: C.muted, fontSize: 15 }}>{k}</T><T style={{ fontFamily: F.textSemi, fontSize: 15, flexShrink: 1, textAlign: 'right' }}>{v}{onEdit ? '  ›' : ''}</T></>;
+  const inner = <><T style={{ color: C.sec, fontSize: 17 }}>{k}</T><T style={{ ...F.textMed, fontSize: 17, flexShrink: 1, textAlign: 'right' }}>{v}{onEdit ? '  ›' : ''}</T></>;
   if (onEdit) return <Pressable accessibilityRole="button" accessibilityLabel={`${k}: ${v}. Ändern`} onPress={onEdit} style={[m.row, { minHeight: 48, alignItems: 'center' }, last && { borderBottomWidth: 0 }]}>{inner}</Pressable>;
   return <View style={[m.row, last && { borderBottomWidth: 0 }]}>{inner}</View>;
 }
 
 export function Done({ title, text, onHome }: { title: React.ReactNode; text: string; onHome: () => void }) {
   return (
-    <View style={{ alignItems: 'center', gap: 16, paddingTop: 60 }}>
+    <View style={{ alignItems: 'center', gap: 18, paddingTop: 60 }}>
       <Check />
       <Text accessibilityRole="header" style={[m.q, { textAlign: 'center' }]}>{title}</Text>
-      <T style={{ color: C.mutedD, textAlign: 'center', maxWidth: 280 }}>{text}</T>
-      <View style={{ alignSelf: 'stretch', marginTop: 10 }}><Cta label="Zur Übersicht" hint="›" onPress={onHome} /></View>
+      <T style={[m.hint, { maxWidth: 300 }]}>{text}</T>
+      <View style={{ marginTop: 10 }}><Cta label="Zur Übersicht" onPress={onHome} /></View>
     </View>
   );
 }

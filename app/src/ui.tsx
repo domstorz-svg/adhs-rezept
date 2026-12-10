@@ -1,7 +1,11 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
-import { C, F } from './theme';
+import { AccessibilityInfo, Animated, Easing, Platform, Pressable, StyleSheet, Text, TextInput, TextInputProps, TextStyle, View, ViewStyle } from 'react-native';
+import { AREAS, C, F, S, tint, WEICH, type Area } from './theme';
 import { fmtStamp, fmtWhen, type Timeline } from './api';
+
+const weich = Easing.bezier(...WEICH);
+// Web: kein Browser-Rahmen um Felder, der Fokus zeigt sich an der Unterlinie.
+const noOutline = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as TextStyle) : null;
 
 /** «Bewegung reduzieren» des Systems respektieren (iOS, Android, Web). */
 export function useReducedMotion() {
@@ -18,52 +22,99 @@ export function T({ children, style, ...p }: { children: ReactNode; style?: Text
   return <Text {...p} style={[s.text, style as TextStyle]}>{children}</Text>;
 }
 
-export function Big({ children, light }: { children: ReactNode; light?: boolean }) {
-  return <Text accessibilityRole="header" style={[s.big, { color: light ? '#fff' : C.ink }]}>{children}</Text>;
+/** Die Hauptsache einer Seite: gross, zentriert, in Tinte. */
+export function Big({ children, left }: { children: ReactNode; left?: boolean }) {
+  return <Text accessibilityRole="header" style={[s.big, left && { textAlign: 'left' }]}>{children}</Text>;
 }
 
-export function Cta({ label, hint, onPress, sun, disabled }: { label: string; hint?: string; onPress: () => void; sun?: boolean; disabled?: boolean }) {
+/** Bereichszeichen oben: Zeichen im weichen Kreis. */
+export function Sign({ glyph, a = 'wald' }: { glyph: string; a?: Area }) {
+  const { bf } = AREAS[a];
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={hint ? `${label}, ${hint}` : label} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [s.cta, sun && { backgroundColor: C.sun }, (pressed || disabled) && { opacity: 0.75 }]}>
-      <Text style={[s.ctaLabel, sun && { color: C.sunInk }]}>{label}</Text>
-      {hint ? <Text style={[s.ctaHint, sun && { color: C.sunInk }]}>{hint}</Text> : null}
-    </Pressable>
-  );
-}
-
-export function Tile({ label, sub, selected, onPress }: { label: string; sub?: string; selected?: boolean; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected }} aria-pressed={!!selected} onPress={onPress}
-      style={({ pressed }) => [s.tile, selected && { backgroundColor: C.sun, borderColor: C.sun }, pressed && { transform: [{ scale: 0.98 }] }]}>
-      <View style={{ flex: 1 }}>
-        <Text style={[s.tileLabel, selected && { color: C.sunInk }]}>{label}</Text>
-        {sub ? <Text style={[s.tileSub, selected && { color: C.sunInk }]}>{sub}</Text> : null}
-      </View>
-      <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[s.tileLabel, selected && { color: C.sunInk }]}>›</Text>
-    </Pressable>
-  );
-}
-
-export function Card({ children, style }: { children: ReactNode; style?: ViewStyle }) {
-  const reduced = useReducedMotion();
-  const a = useRef(new Animated.Value(0)).current;
-  useEffect(() => { if (reduced) a.setValue(1); else Animated.timing(a, { toValue: 1, duration: 320, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(); }, [a, reduced]);
-  return <Animated.View style={[s.card, { opacity: a.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }), transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }, style]}>{children}</Animated.View>;
-}
-
-export function Whose({ you, label }: { you: boolean; label?: string }) {
-  return (
-    <View style={[s.whose, { backgroundColor: you ? C.sun : C.okSoft }]}>
-      <Text style={[s.whoseText, { color: you ? C.sunInk : C.ok }]}>{label ?? (you ? 'Du bist dran' : 'Praxis ist dran')}</Text>
+    <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[s.sign, { backgroundColor: tint(bf, 15) }]}>
+      <Text style={[s.signGlyph, { color: bf }]}>{glyph}</Text>
     </View>
   );
 }
 
-export function Chip({ label, selected, onPress }: { label: string; selected?: boolean; onPress: () => void }) {
+/** Knopf = ein Wort in der Bereichsfarbe. Die eine Hauptaktion hat davor einen Kreis mit Pfeil; Nebenaktionen (quiet) einen Winkel. */
+export function Cta({ label, hint, onPress, quiet, disabled, a = 'wald' }: { label: string; hint?: string; onPress: () => void; quiet?: boolean; disabled?: boolean; a?: Area }) {
+  const { bf, bft } = AREAS[a];
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected }} aria-pressed={selected === undefined ? undefined : !!selected} onPress={onPress} style={[s.chip, selected && { backgroundColor: C.forest, borderColor: C.forest }]}>
-      <Text style={[s.chipText, selected && { color: '#fff' }]}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={hint ? `${label}, ${hint}` : label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+      style={({ pressed }) => [s.cta, pressed && { backgroundColor: tint(bf, 7) }]}>
+      {!quiet && <View style={[s.ctaDot, { backgroundColor: disabled ? C.off : bf }]}><Text style={s.ctaArrow}>→</Text></View>}
+      <View style={{ flexShrink: 1 }}>
+        <Text style={[s.ctaLabel, { color: disabled ? C.sec : bft }, quiet && F.textMed]}>{label}</Text>
+        {hint ? <Text style={s.ctaHint}>{hint}</Text> : null}
+      </View>
+      {quiet && <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[s.ctaLabel, { color: bft }]}>›</Text>}
+    </Pressable>
+  );
+}
+
+/** Antwort als ruhiges Feld in der Bereichsfarbe; gewählt mit Häkchen, nicht nur mit Farbe. */
+export function Tile({ label, sub, selected, onPress, a = 'see' }: { label: string; sub?: string; selected?: boolean; onPress: () => void; a?: Area }) {
+  const { bf, bft } = AREAS[a];
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} aria-pressed={!!selected} onPress={onPress}
+      style={({ pressed }) => [s.panel, { backgroundColor: tint(bf, selected ? 26 : 13) }, pressed && { backgroundColor: tint(bf, 20) }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={s.panelLabel}>{label}</Text>
+        {sub ? <Text style={s.panelSub}>{sub}</Text> : null}
+      </View>
+      <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[s.chev, { color: bft }]}>{selected ? '✓' : '›'}</Text>
+    </Pressable>
+  );
+}
+
+/** Breite Zeile zum Antippen (Termine, Nachrichten, Notfall). */
+export function Wide({ label, sub, onPress, a = 'wald', hint }: { label: string; sub?: string; onPress: () => void; a?: Area; hint?: string }) {
+  const { bf, bft } = AREAS[a];
+  return (
+    <Pressable accessibilityRole="button" accessibilityHint={hint} onPress={onPress} style={({ pressed }) => [s.panel, { backgroundColor: tint(bf, pressed ? 20 : 13) }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={s.panelLabel}>{label}</Text>
+        {sub ? <Text style={s.panelSub}>{sub}</Text> : null}
+      </View>
+      <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[s.chev, { color: bft }]}>›</Text>
+    </Pressable>
+  );
+}
+
+/** Ein Abschnitt: ruhige Fläche, sanft eingeblendet. */
+export function Card({ children, style, a = 'wald', plain }: { children: ReactNode; style?: ViewStyle; a?: Area; plain?: boolean }) {
+  const reduced = useReducedMotion();
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduced) Animated.timing(v, { toValue: 1, duration: 150, useNativeDriver: true }).start();
+    else Animated.timing(v, { toValue: 1, duration: 550, easing: weich, useNativeDriver: true }).start();
+  }, [v, reduced]);
+  const move = reduced ? [] : [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }];
+  return <Animated.View style={[s.card, !plain && { backgroundColor: tint(AREAS[a].bf, 9) }, { opacity: v, transform: move }, style]}>{children}</Animated.View>;
+}
+
+/** Wer ist dran: Punkt und Wort in der Bereichsfarbe. */
+export function Whose({ you, label, a }: { you: boolean; label?: string; a?: Area }) {
+  const { bf, bft } = AREAS[a ?? (you ? 'see' : 'pflaume')];
+  return (
+    <View style={s.whose}>
+      <View style={[s.whoseDot, { backgroundColor: bf }]} />
+      <Text style={[s.whoseText, { color: bft }]}>{label ?? (you ? 'Du bist dran' : 'Praxis ist dran')}</Text>
+    </View>
+  );
+}
+
+/** Auswahl ohne Kapsel: Fläche, gewählt mit Häkchen. */
+export function Chip({ label, selected, onPress, a = 'wald' }: { label: string; selected?: boolean; onPress: () => void; a?: Area }) {
+  const { bf, bft } = AREAS[a];
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} aria-pressed={selected === undefined ? undefined : !!selected} onPress={onPress}
+      style={({ pressed }) => [s.chip, { backgroundColor: tint(bf, selected ? 26 : pressed ? 18 : 11) }]}>
+      <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+        {selected && <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[s.chipText, { color: bft }]}>✓</Text>}
+        <Text style={[s.chipText, { color: selected ? bft : C.ink }, selected && F.textSemi]}>{label}</Text>
+      </View>
     </Pressable>
   );
 }
@@ -71,11 +122,10 @@ export function Chip({ label, selected, onPress }: { label: string; selected?: b
 /** Vorrat als Tablettenreihe: macht Zeit sichtbar. */
 export function Pills({ days, low }: { days: number; low: boolean }) {
   const n = Math.min(days, 30);
+  const on = AREAS[low ? 'rost' : 'gold'].bf;
   return (
     <View style={s.pills} accessibilityRole="image" accessibilityLabel={`${days} Tage Vorrat`}>
-      {Array.from({ length: 30 }, (_, i) => (
-        <View key={i} style={[s.pill, i < n && { backgroundColor: low ? C.sun : C.forest3, borderColor: low ? '#d9a72c' : C.forest3 }]} />
-      ))}
+      {Array.from({ length: 30 }, (_, i) => <View key={i} style={[s.pill, { backgroundColor: i < n ? on : tint(on, 14) }]} />)}
     </View>
   );
 }
@@ -83,8 +133,9 @@ export function Pills({ days, low }: { days: number; low: boolean }) {
 // Gesendet ist mit dem Absenden erledigt, danach ist die Ärztin dran.
 const POS: Record<string, number> = { VORBEREITET: 0, GESENDET: 1, FREIGEGEBEN: 2, GEDRUCKT: 2, UNTERSCHRIEBEN: 2, VERSENDET: 2, EINGETROFFEN: 3 };
 const NAMES = ['Gesendet', 'Ärztin', 'Unterwegs', 'Bereit'];
-/** Statusleiste. Mit Zeitleiste: echte Zeitstempel unter erledigten Stufen, Prognose («~morgen») unter den nächsten (G4). */
-export function Track({ status, timeline }: { status: string; timeline?: Timeline | null }) {
+/** Statusband: Punkte und Worte. Unter erledigten Stufen der Zeitstempel, unter den nächsten die Prognose («~morgen») (G4). */
+export function Track({ status, timeline, a = 'pflaume' }: { status: string; timeline?: Timeline | null; a?: Area }) {
+  const { bf, bft } = AREAS[a];
   const i = timeline ? Math.min(3, timeline.current + 1) : (POS[status] ?? 1);
   const stamp = (k: number) => {
     const st = timeline?.stages[k];
@@ -95,15 +146,15 @@ export function Track({ status, timeline }: { status: string; timeline?: Timelin
   };
   return (
     <View style={s.track} accessibilityRole="image" accessibilityLabel={`Status: ${NAMES[i]}${timeline?.readyBy ? `, bereit etwa ${fmtWhen(timeline.readyBy)}` : ''}`}>
-      <View style={s.trackLine} />
-      <View style={[s.trackFill, { width: `${(i / 3) * 75}%` }]} />
       {NAMES.map((n, k) => {
         const done = k < i || (k === i && k === 3);
         const now = k === i && !done;
         return (
           <View key={n} style={s.stop}>
-            <View style={[s.dot, done && { backgroundColor: C.forest3, borderColor: C.forest3 }, now && { borderColor: C.forest3, backgroundColor: '#fff' }]} />
-            <Text style={[s.stopText, now && { color: C.ink, fontFamily: F.textSemi }]}>{n}</Text>
+            {done
+              ? <Text aria-hidden style={[s.doneMark, { color: bf }]}>✓</Text>
+              : <View style={[s.dot, { backgroundColor: bf, opacity: now ? 1 : 0.18 }, now && { transform: [{ scale: 1.4 }] }]} />}
+            <Text style={[s.stopText, now && { color: bft, ...F.textSemi }]}>{n}</Text>
             {stamp(k) ? <Text style={s.stamp}>{stamp(k)}</Text> : null}
           </View>
         );
@@ -112,19 +163,36 @@ export function Track({ status, timeline }: { status: string; timeline?: Timelin
   );
 }
 
-export function Dots({ total, at }: { total: number; at: number }) {
-  return <View style={{ flexDirection: 'row', gap: 6 }} accessibilityRole="image" accessibilityLabel={`Schritt ${at + 1} von ${total}`}>{Array.from({ length: total }, (_, i) => <View key={i} style={{ width: 22, height: 6, borderRadius: 3, backgroundColor: i <= at ? C.sun : C.lineD }} />)}</View>;
+/** Fortschritt als Punkte (8 px): erledigt gedämpft, jetzt voll und etwas grösser. */
+export function Dots({ total, at, a = 'wald' }: { total: number; at: number; a?: Area }) {
+  const { bf } = AREAS[a];
+  return (
+    <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }} accessibilityRole="image" accessibilityLabel={`Schritt ${at + 1} von ${total}`}>
+      {Array.from({ length: total }, (_, i) => <View key={i} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: bf, opacity: i < at ? 0.55 : i === at ? 1 : 0.18, transform: [{ scale: i === at ? 1.25 : 1 }] }} />)}
+    </View>
+  );
 }
 
-/** Häkchen mit kurzer Animation als sofortiges Feedback. */
-export function Check() {
+/** Häkchen im weichen Kreis als sofortiges Feedback. */
+export function Check({ a = 'salbei' }: { a?: Area }) {
+  const { bf } = AREAS[a];
   const reduced = useReducedMotion();
-  const a = useRef(new Animated.Value(0)).current;
-  useEffect(() => { if (reduced) a.setValue(1); else Animated.spring(a, { toValue: 1, useNativeDriver: true, friction: 5 }).start(); }, [a, reduced]);
+  const v = useRef(new Animated.Value(reduced ? 1 : 0.6)).current;
+  useEffect(() => { if (reduced) v.setValue(1); else Animated.timing(v, { toValue: 1, duration: 550, easing: weich, useNativeDriver: true }).start(); }, [v, reduced]);
   return (
-    <Animated.View style={[s.check, { transform: [{ scale: a }] }]}>
-      <Text style={s.checkMark}>✓</Text>
+    <Animated.View style={[s.check, { backgroundColor: tint(bf, 15), transform: [{ scale: v }] }]}>
+      <Text style={[s.checkMark, { color: bf }]}>✓</Text>
     </Animated.View>
+  );
+}
+
+/** Eingabefeld: nur eine Unterlinie, beim Fokus in der Bereichsfarbe. */
+export function Field({ a = 'wald', style, ...p }: TextInputProps & { a?: Area }) {
+  const [focus, setFocus] = useState(false);
+  return (
+    <TextInput placeholderTextColor={C.off} {...p}
+      onFocus={(e) => { setFocus(true); p.onFocus?.(e); }} onBlur={(e) => { setFocus(false); p.onBlur?.(e); }}
+      style={[s.field, { borderBottomColor: focus ? AREAS[a].bf : C.line }, noOutline, style]} />
   );
 }
 
@@ -133,13 +201,13 @@ export function PinPad({ length = 6, value, onChange, disabled }: { length?: num
   return (
     <View style={{ gap: 22, alignItems: 'center' }}>
       <View style={{ flexDirection: 'row', gap: 14 }} accessibilityRole="image" accessibilityLabel={`${value.length} von ${length} Ziffern`}>
-        {Array.from({ length }, (_, i) => <View key={i} style={[s.pinDot, i < value.length && { backgroundColor: C.sun, borderColor: C.sun }]} />)}
+        {Array.from({ length }, (_, i) => <View key={i} style={[s.pinDot, i < value.length && { backgroundColor: C.wald, borderColor: C.wald }]} />)}
       </View>
       <View style={s.pad}>
         {keys.map((k, i) => k === '' ? <View key={i} style={s.key} /> : (
           <Pressable key={i} disabled={disabled} accessibilityRole="button" accessibilityLabel={k === '⌫' ? 'Löschen' : k}
             onPress={() => onChange(k === '⌫' ? value.slice(0, -1) : value.length < length ? value + k : value)}
-            style={({ pressed }) => [s.key, s.keyBtn, pressed && { backgroundColor: 'rgba(255,255,255,0.18)' }]}>
+            style={({ pressed }) => [s.key, pressed && { backgroundColor: tint(C.wald, 9) }]}>
             <Text style={s.keyText}>{k}</Text>
           </Pressable>
         ))}
@@ -149,33 +217,38 @@ export function PinPad({ length = 6, value, onChange, disabled }: { length?: num
 }
 
 export const s = StyleSheet.create({
-  text: { fontFamily: F.text, fontSize: 16, color: C.ink },
-  big: { fontFamily: F.display, fontSize: 30, lineHeight: 33, letterSpacing: -0.4 },
-  cta: { backgroundColor: C.forest, borderRadius: 18, paddingVertical: 18, paddingHorizontal: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 4 },
-  ctaLabel: { fontFamily: F.textSemi, fontSize: 19, color: '#fff' },
-  ctaHint: { fontFamily: F.text, fontSize: 15, color: '#fff' },
-  tile: { borderWidth: 1, borderColor: C.lineD, backgroundColor: 'rgba(255,255,255,0.04)', borderRadius: 18, padding: 18, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  tileLabel: { fontFamily: F.textMed, fontSize: 19, color: '#fff' },
-  tileSub: { fontFamily: F.text, fontSize: 15, color: C.mutedD, marginTop: 2 },
-  card: { backgroundColor: C.paper, borderRadius: 26, padding: 20, gap: 14 },
-  whose: { alignSelf: 'flex-start', borderRadius: 999, paddingVertical: 5, paddingHorizontal: 10 },
-  whoseText: { fontFamily: F.textSemi, fontSize: 14, letterSpacing: 0.3 },
-  chip: { borderWidth: 1, borderColor: C.line, backgroundColor: '#fff', borderRadius: 999, paddingVertical: 10, paddingHorizontal: 14, minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center' },
-  chipText: { fontFamily: F.text, fontSize: 15, color: C.ink },
-  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
-  pill: { width: '5.4%', height: 14, borderRadius: 7, backgroundColor: C.paper2, borderWidth: 1, borderColor: C.line },
-  track: { flexDirection: 'row', position: 'relative', marginVertical: 4 },
-  trackLine: { position: 'absolute', left: '12.5%', right: '12.5%', top: 9, height: 3, backgroundColor: C.line, borderRadius: 3 },
-  trackFill: { position: 'absolute', left: '12.5%', top: 9, height: 3, backgroundColor: C.forest3, borderRadius: 3 },
-  stop: { flex: 1, alignItems: 'center', gap: 6 },
-  dot: { width: 21, height: 21, borderRadius: 11, backgroundColor: C.paper, borderWidth: 3, borderColor: C.line },
-  stamp: { fontFamily: F.text, fontSize: 12.5, color: C.muted, textAlign: 'center', fontVariant: ['tabular-nums'] },
-  stopText: { fontFamily: F.text, fontSize: 13.5, color: C.muted, textAlign: 'center' },
-  check: { width: 108, height: 108, borderRadius: 54, borderWidth: 5, borderColor: C.sun, alignItems: 'center', justifyContent: 'center' },
-  checkMark: { fontSize: 56, color: C.sun, fontFamily: F.displayBold, marginTop: -4 },
-  pinDot: { width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: C.lineD },
-  pad: { flexDirection: 'row', flexWrap: 'wrap', width: 282, justifyContent: 'space-between', rowGap: 12 },
-  key: { width: 82, height: 64, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  keyBtn: { backgroundColor: 'rgba(255,255,255,0.08)' },
-  keyText: { fontFamily: F.textMed, fontSize: 26, color: '#fff' },
+  text: { ...F.text, fontSize: S.s, lineHeight: 26, color: C.ink },
+  big: { ...F.display, fontSize: S.l, lineHeight: 38, color: C.ink, textAlign: 'center' },
+  sign: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', alignSelf: 'center' },
+  signGlyph: { fontSize: 24, lineHeight: 28 },
+  cta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, minHeight: 56, paddingHorizontal: 6, borderRadius: 20, alignSelf: 'center' },
+  ctaDot: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  ctaArrow: { color: '#fff', fontSize: 22, lineHeight: 24, ...F.textSemi },
+  ctaLabel: { ...F.textSemi, fontSize: S.s },
+  ctaHint: { ...F.text, fontSize: 16, color: C.sec, marginTop: 2 },
+  panel: { borderRadius: 20, paddingVertical: 12, paddingLeft: 18, paddingRight: 18, minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  panelLabel: { ...F.textMed, fontSize: S.s, color: C.ink },
+  panelSub: { ...F.text, fontSize: 16, color: C.sec, marginTop: 3 },
+  chev: { ...F.textSemi, fontSize: 24, lineHeight: 26 },
+  card: { borderRadius: 20, paddingVertical: 20, paddingHorizontal: 20, gap: 14 },
+  whose: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'center' },
+  whoseDot: { width: 8, height: 8, borderRadius: 4 },
+  whoseText: { ...F.textSemi, fontSize: 16 },
+  chip: { borderRadius: 14, paddingVertical: 10, paddingHorizontal: 14, minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center' },
+  chipText: { ...F.text, fontSize: 17 },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, justifyContent: 'center' },
+  pill: { width: '5.4%', height: 12, borderRadius: 6 },
+  track: { flexDirection: 'row', marginVertical: 6 },
+  stop: { flex: 1, alignItems: 'center', gap: 8 },
+  dot: { width: 8, height: 8, borderRadius: 4, marginTop: 4, marginBottom: 2 },
+  doneMark: { ...F.textSemi, fontSize: 13, lineHeight: 14 },
+  stamp: { ...F.text, fontSize: 14, color: C.sec, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  stopText: { ...F.text, fontSize: 15, color: C.sec, textAlign: 'center' },
+  check: { width: 104, height: 104, borderRadius: 52, alignItems: 'center', justifyContent: 'center' },
+  checkMark: { fontSize: 50, ...F.textSemi },
+  field: { borderBottomWidth: 1.5, paddingVertical: 12, paddingHorizontal: 2, fontSize: 26, color: C.ink, ...F.textMed, textAlign: 'center', letterSpacing: 3 },
+  pinDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5, borderColor: C.line },
+  pad: { flexDirection: 'row', flexWrap: 'wrap', width: 282, justifyContent: 'space-between', rowGap: 10 },
+  key: { width: 82, height: 64, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  keyText: { ...F.textMed, fontSize: 28, color: C.ink },
 });
