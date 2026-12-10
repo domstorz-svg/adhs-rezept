@@ -36,7 +36,7 @@ type St = {
 class DemoError extends Error { constructor(public status: number, message: string, public code?: string) { super(message); } }
 
 const iso = (t: number) => new Date(t).toISOString();
-const uid = () => Math.random().toString(36).slice(2, 10);
+const uid = () => crypto.randomUUID().slice(0, 8);
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' });
 
 function fresh(): St {
