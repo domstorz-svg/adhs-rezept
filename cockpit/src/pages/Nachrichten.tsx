@@ -38,10 +38,23 @@ function Thread({ id, ctx, onRead }: { id: string; ctx: Ctx; onRead: () => void 
     try { await post(`/messages/${id}`, { body }); setBody(''); reload(); ctx.toast('Gesendet. Der Patient bekommt einen Push ohne Inhalt.'); }
     catch (err) { ctx.toast((err as ApiError).message); }
   };
+  // Auskunft nach revDSG: alle Daten der Person als JSON-Datei (wird protokolliert).
+  const exportData = async () => {
+    try {
+      const d = await api(`/patients/${id}/export`);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' }));
+      const a = Object.assign(document.createElement('a'), { href: url, download: `auskunft-${d.person.ref}.json` });
+      a.click(); URL.revokeObjectURL(url);
+      ctx.toast('Auskunft heruntergeladen. Der Export ist im Protokoll vermerkt.');
+    } catch (err) { ctx.toast((err as ApiError).message); }
+  };
   if (!data) return <div className="card" />;
   return (
     <div className="card">
-      <h3>{data.name}</h3>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <h3>{data.name}</h3>
+        <button type="button" className="btn" style={{ padding: "8px 12px", fontSize: "0.875rem" }} onClick={exportData} title="Alle gespeicherten Daten dieser Person als Datei (Auskunft nach Datenschutzgesetz)">Auskunft exportieren</button>
+      </div>
       <div className="thread">{data.messages.map((m) => (
         <div key={m.id} className={`bubble ${m.fromPatient ? '' : 'me'}`}><small>{m.fromPatient ? data.name : `Praxis${m.staff ? ` · ${m.staff}` : ''}`} · {fmtDT(m.at)}</small>{m.body}</div>))}
       </div>

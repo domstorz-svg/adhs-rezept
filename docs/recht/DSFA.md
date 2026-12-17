@@ -30,7 +30,7 @@
 | Praxis (Ärztin, MPA, Leitung, Admin) | nach Rolle | CH | Rollen- und Standortmodell, Admin ohne Gesundheitsdaten, Leitung nur pseudonymisiert |
 | Apotheke | Papierrezept per Post/Bote; Begleitliste | CH | wie bisher |
 | Hoster | verschlüsselte Datenbank, Backups | CH | AVV, Schlüssel nicht beim Hoster im Klartext (Secret als Datei, Backups mit age) |
-| Expo, Apple (APNs), Google (FCM) | Push-Token und Zeitpunkt, **Text immer neutral** («Kurz an dich denken»), kein Medikament, kein Name | USA | Nur mit `PUSH_PROVIDER=expo` und Einwilligung. Prüfen: Art. 16 Abs. 2 (Standardvertragsklauseln) bzw. Swiss-U.S. Data Privacy Framework. Alternative: Push ganz aus, App lädt beim Öffnen |
+| Expo, Apple (APNs), Google (FCM) | Push-Token und Zeitpunkt, **Text immer neutral** («Kurz an dich denken»), kein Medikament, kein Name | USA | **Entscheid: Standard aus.** Nur mit `PUSH_PROVIDER=expo` und Einwilligung der Person. Prüfen: Art. 16 Abs. 2 (Standardvertragsklauseln) bzw. Swiss-U.S. Data Privacy Framework. Alternative: Push ganz aus, App lädt beim Öffnen |
 
 ## 4. Risiken und Massnahmen
 
@@ -48,11 +48,23 @@
 
 ## 5. Rechte der Betroffenen
 
-- Auskunft (Art. 25): Export pro Person über die Praxis (Funktion im Cockpit noch zu bauen).
+- Auskunft (Art. 25): ✅ Cockpit, Nachrichten, «Auskunft exportieren»: alle Daten der Person entschlüsselt als Datei, ohne Sicherheitsmerkmale; jeder Export wird protokolliert (Dezember 2026).
 - Berichtigung: über die Praxis.
-- Löschung: nach Ende der Behandlung; Aufbewahrungsfrist der Krankengeschichte (kantonal, meist 10–20 Jahre) beachten. Die App-Daten sind kein Ersatz der Krankengeschichte; Löschkonzept festlegen (Vorschlag: App-Konto 30 Tage nach Austritt deaktivieren, Daten nach 2 Jahren löschen, sofern nicht in der KG benötigt).
+- Löschung: nach Ende der Behandlung; Aufbewahrungsfrist der Krankengeschichte (kantonal, meist 10–20 Jahre) beachten. Die App-Daten sind kein Ersatz der Krankengeschichte; Fristen und Ablauf: [Löschkonzept](LOESCHKONZEPT.md) (Entwurf: Geräte sofort, Daten 2 Jahre nach Austritt, Protokoll 10 Jahre).
 - Widerruf der Einwilligung: App deinstallieren / Geräte abmelden; Bestellung per Telefon bleibt möglich.
 
 ## 6. Ergebnis
 
-Mit den Massnahmen oben schätzt die Entwicklung das Restrisiko als **gering bis mittel** ein. Bei hohem Restrisiko wäre der EDÖB vorab zu konsultieren (Art. 23). Vor dem Pilot noch nötig: externer Pentest ([Auftrag](PENTEST-AUFTRAG.md)), AVV mit dem Hoster, Löschkonzept, Datenschutzerklärung für die App, Entscheid zu Push (Abschnitt 3).
+Mit den Massnahmen oben schätzt die Entwicklung das Restrisiko als **gering bis mittel** ein. Bei hohem Restrisiko wäre der EDÖB vorab zu konsultieren (Art. 23). Stand Dezember 2026:
+
+| Punkt | Stand |
+|---|---|
+| Eigener Sicherheitstest | ✅ [Selbsttest](../sicherheit/SELBSTTEST.md), keine Lücke gefunden |
+| Auskunft pro Person | ✅ gebaut und getestet |
+| Löschkonzept | 📝 [Entwurf](LOESCHKONZEPT.md), Fristen durch die Praxis festlegen; Lösch-Job vor dem Pilot bauen |
+| Datenschutzerklärung App | 📝 [Entwurf](DATENSCHUTZERKLAERUNG-APP.md) |
+| Push | ✅ Entscheid: Standard aus, nur mit Einwilligung |
+| Rechtliche Punkte gesammelt | 📝 [Rechts-Checkliste](RECHTS-CHECKLISTE.md) |
+| Externer Pentest | ⏳ [Auftrag](PENTEST-AUFTRAG.md) bereit, Offerten einholen |
+| AVV mit Hoster | ⏳ |
+| Prüfung und Unterschrift durch die Praxis | ⏳ |
