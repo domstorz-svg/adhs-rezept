@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { buildApp } from '../src/server.js';
 import { seed, DEMO_CODES } from '../src/seed.js';
 import { pool, one, q, tx } from '../src/db.js';
+import { openRefillsSql, takeRefill } from '../src/refill.js';
+import { triage } from '../src/triage.js';
+import { gaps } from '../src/routes/staff/common.js';
 import { prepareFor } from '../src/autopilot.js';
 import { transition } from '../src/orderState.js';
 import { practicePdc } from '../src/kpi.js';
@@ -61,6 +64,32 @@ describe('Teilbezug', () => {
     const h = await get('/home');
     assert.equal(h.refill.due, true);
     assert.equal(h.order.status, 'ABGEGEBEN');
+  });
+
+  test('Praxis sieht offene Bezüge: «Droht Lücke» sagt abholen, eine neue Bestellung wird angezeigt statt Routine', async () => {
+    await setTablets(1);
+    const [u] = await q(`select id, role from staff_user where id = $1`, [keller]);
+    const sites = (await q('select site_id from staff_user_site where user_id = $1', [keller])).map((x) => x.site_id);
+    const g = (await gaps({ ...u, site_ids: sites } as never)).find((x) => x.patientId === pid)!;
+    C.Gap.parse(JSON.parse(JSON.stringify(g)));
+    assert.equal(g.openRefills, 2);
+    const [row] = await q(`select ${openRefillsSql('o.patient_id')} n from rx_order o where o.patient_id = $1 limit 1`, [pid]);
+    assert.equal(row.n, 2);
+    const t = triage({ supplyDays: 9, flags: [], months: 1, controlDue: false, checkin: answers, previous: { checkin: answers, medication: 'M', dose: '1-0-0' }, medication: 'M', dose: '1-0-0', openRefills: 2 });
+    assert.equal(t.lane, 'AUFFAELLIG');
+    await setTablets(6);
+  });
+
+  test('«Später» ist erledigt, sobald abgeholt ist', async () => {
+    assert.equal((await post('/reminders', { preset: 'tomorrow_wake' })).statusCode, 200);
+    await tx(async (c) => {
+      await c.query('savepoint s');
+      await c.query(`update dispense set at = at - interval '1 day' where patient_id = $1`, [pid]);
+      await takeRefill(c, pid, K());
+      const [n] = await q(`select count(*)::int n from notification where patient_id = $1 and kind = 'SNOOZE' and sent_at is null and cancelled_at is null`, [pid], c);
+      assert.equal(n.n, 0);
+      await c.query('rollback to savepoint s');
+    });
   });
 
   test('gleich nach dem Bezug nicht doppelt buchbar, auch nicht gleichzeitig', async () => {

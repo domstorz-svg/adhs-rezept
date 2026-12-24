@@ -158,7 +158,7 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 | 10 Barrierefreiheit | 85 % | Prüfung mit echten Screenreadern und mit Betroffenen (G14) |
 | 11 Einnahme-Erinnerung (Zusatz) | 100 % | – |
 
-**Umsetzungsauftrag inkl. Zusatz: rund 95 %.** Tests (Stand 24.12.2026): 228 API-Tests und 26 Playwright-Tests grün (inkl. WCAG-2.2-AA-Prüfung), Screenshots in `docs/DEMO.md` auf frischer Demo erzeugt.
+**Umsetzungsauftrag inkl. Zusatz: rund 95 %.** Tests (Stand 24.12.2026): 230 API-Tests und 26 Playwright-Tests grün (inkl. WCAG-2.2-AA-Prüfung), Screenshots in `docs/DEMO.md` auf frischer Demo erzeugt.
 
 **Pilot-Reife: geschätzt 70 %** (vorher 60 %). Laut Konzept nur nach Rückfrage und deshalb nicht angefangen: Passkeys, Trennung Identitäts-/Gesundheitsdatenbank, Schlüsselrotation, Apotheken-Rückmeldelink per HIN, KIS über FHIR. Dazu kommen Hosting in der Schweiz, externer Pentest und DSFA.
 

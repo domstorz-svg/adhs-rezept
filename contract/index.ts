@@ -77,7 +77,7 @@ export const PrintSheet = z.strictObject({
 
 export const Gap = z.strictObject({
   patientId: z.string(), ref: z.string(), name: z.string(), site: z.string(), doctor: z.string(), supplyDays: z.number(), until: iso,
-  app: z.boolean(), emergency: z.boolean(), lastCall: nullable(iso), lastOutcome: nullable(z.string()),
+  app: z.boolean(), emergency: z.boolean(), openRefills: z.number(), lastCall: nullable(iso), lastOutcome: nullable(z.string()),
 });
 
 export const RecallRow = z.strictObject({

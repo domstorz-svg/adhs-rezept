@@ -7,6 +7,8 @@ export type RuleContext = {
   supplyDays: number;
   daysSinceControl: number | null;
   otherOpenOrders: number;
+  /** Noch nicht bezogene Monate des letzten Rezepts. */
+  openRefills: number;
   autopilot: boolean;
   checkinFlags: string[];
 };

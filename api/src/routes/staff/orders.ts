@@ -12,6 +12,7 @@ import { SHIPPING_STATES, transition } from '../../orderState.js';
 import { supply } from '../../supply.js';
 import { LANE_ORDER, triage } from '../../triage.js';
 import { RULESET_VERSION, evaluate, type Warning } from '../../rules/index.js';
+import { openRefillsSql } from '../../refill.js';
 import { actorOf, born, gaps, inScope, med, name, orderForDecision, scopeParams, sendPracticeMessage } from './common.js';
 
 export async function orderRoutes(r: FastifyInstance) {
@@ -34,6 +35,7 @@ export async function orderRoutes(r: FastifyInstance) {
               m.tablets_on_hand, m.tablets_per_day, m.counted_at, m.pause_weekdays,
               (select max(o2.shipped_at) from rx_order o2 where o2.patient_id = o.patient_id and o2.shipped_at is not null) last_rx_at,
               (select min(a.starts_at) from appointment_slot a where a.patient_id = o.patient_id and a.starts_at > now()) next_appointment,
+              ${openRefillsSql('o.patient_id')} open_refills,
               prev.checkin_enc prev_checkin, prev.medication_name_enc prev_med, prev.dose_schema prev_dose,
               (select count(*)::int from rx_order o4 where o4.patient_id = o.patient_id and o4.id <> o.id
                  and o4.status in ('GESENDET','KONTROLLE','FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN')) other_open
@@ -50,10 +52,10 @@ export async function orderRoutes(r: FastifyInstance) {
       const medication = med(o.medication_name_enc, o.patient_id);
       const t = triage({
         supplyDays: s.days, flags: o.flags, months: o.months, controlDue: controlDue(o.last_control_at), checkin,
-        previous: o.prev_med ? { checkin: prevCheckin, medication: med(o.prev_med, o.patient_id), dose: o.prev_dose } : null, medication, dose: o.dose_schema,
+        previous: o.prev_med ? { checkin: prevCheckin, medication: med(o.prev_med, o.patient_id), dose: o.prev_dose } : null, medication, dose: o.dose_schema, openRefills: o.open_refills,
       });
       const checkinFlags = Object.entries(checkin).filter(([, v]) => !CHECKIN_OK.has(String(v))).map(([k]) => k);
-      const warnings = evaluate({ months: o.months, flags: o.flags, supplyDays: s.days, daysSinceControl: daysSince(o.last_control_at), otherOpenOrders: o.other_open, autopilot: o.autopilot, checkinFlags });
+      const warnings = evaluate({ months: o.months, flags: o.flags, supplyDays: s.days, daysSinceControl: daysSince(o.last_control_at), otherOpenOrders: o.other_open, openRefills: o.open_refills, autopilot: o.autopilot, checkinFlags });
       return {
         id: o.id, no: orderNo(o.no), createdAt: o.created_at, months: o.months, medication, dose: o.dose_schema,
         lane: t.lane, why: t.why, warnings, rulesetVersion: RULESET_VERSION, autopilot: o.autopilot, previousCheckin: prevCheckin,

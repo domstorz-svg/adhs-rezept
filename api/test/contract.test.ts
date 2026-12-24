@@ -69,7 +69,7 @@ test('Cockpit MPA und Admin: Patientenliste (Admin ohne Medikament)', async () =
 });
 
 test('Vertrag erkennt Abweichungen', () => {
-  const ok = { patientId: 'x', ref: 'P-1', name: 'n', site: 's', doctor: 'd', supplyDays: 1, until: 'u', app: true, emergency: false, lastCall: null, lastOutcome: null };
+  const ok = { patientId: 'x', ref: 'P-1', name: 'n', site: 's', doctor: 'd', supplyDays: 1, until: 'u', app: true, emergency: false, openRefills: 0, lastCall: null, lastOutcome: null };
   assert.ok(C.Gap.safeParse(ok).success);
   assert.ok(!C.Gap.safeParse({ ...ok, extra: 1 }).success, 'zusätzliches Feld');
   const { emergency, ...missing } = ok; void emergency;

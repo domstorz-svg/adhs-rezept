@@ -1,5 +1,6 @@
 // Gemeinsame Hilfen der Cockpit-Routen: Rollen, Sichtbarkeit nach Standort, Anmelde-Sperre, Entschlüsselung.
 import type { FastifyRequest } from 'fastify';
+import { openRefillsSql } from '../../refill.js';
 import { hash as argonHash } from '@node-rs/argon2';
 import { randomInt } from 'node:crypto';
 import { config } from '../../config.js';
@@ -90,6 +91,7 @@ export async function isLocked(keys: { local: string; global: string }, userId: 
 export async function gaps(u: StaffUser) {
   const rows = await q(
     `select p.id, p.ref, p.name_enc, s.name site, d.display_name doctor, p.activated_at, m.tablets_on_hand, m.tablets_per_day, m.counted_at, m.dose_schema, m.pause_weekdays,
+            ${openRefillsSql('p.id')} open_refills,
             (select max(g.at) from gap_call g where g.patient_id = p.id) last_call,
             (select g.outcome from gap_call g where g.patient_id = p.id order by g.at desc limit 1) last_outcome,
             exists (select 1 from rx_order o where o.patient_id = p.id and o.status in ('GESENDET','KONTROLLE') and o.flags ? 'NOTFALL') emergency
@@ -99,7 +101,7 @@ export async function gaps(u: StaffUser) {
          or exists (select 1 from rx_order o where o.patient_id = p.id and o.status in ('GESENDET','KONTROLLE') and o.flags ? 'NOTFALL'))`, scopeParams(u));
   // Notfall-Knopf zuerst (Rückruf am gleichen Tag), dann nach Vorrat.
   return rows.map((p) => ({ p, s: supply(p) })).filter(({ p, s }) => p.emergency || s.days <= 2).sort((a, b) => Number(b.p.emergency) - Number(a.p.emergency) || a.s.days - b.s.days)
-    .map(({ p, s }) => ({ patientId: p.id, ref: p.ref, name: name(p.name_enc, p.id), site: p.site, doctor: p.doctor, supplyDays: s.days, until: s.until, app: !!p.activated_at, emergency: p.emergency, lastCall: p.last_call, lastOutcome: p.last_outcome }));
+    .map(({ p, s }) => ({ patientId: p.id, ref: p.ref, name: name(p.name_enc, p.id), site: p.site, doctor: p.doctor, supplyDays: s.days, until: s.until, app: !!p.activated_at, emergency: p.emergency, openRefills: p.open_refills, lastCall: p.last_call, lastOutcome: p.last_outcome }));
 }
 
 export const hashPassword = (pw: string) => argonHash(pw, { algorithm: 2, memoryCost: 19456, timeCost: 2, parallelism: 1 });

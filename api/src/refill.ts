@@ -5,6 +5,7 @@ import { one, type Q } from './db.js';
 import { DAY, REMIND_AT_DAYS, orderNo } from './domain.js';
 import { HttpError } from './http.js';
 import { OPEN_STATES } from './orderState.js';
+import { cancelPending } from './reminders.js';
 import { supply } from './supply.js';
 
 /** So lange nach der Freigabe gelten offene Bezüge (3 Monate). Danach gibt es ein neues Rezept. */
@@ -21,6 +22,10 @@ export async function openRefill(c: Q, patientId: string, now: Date = new Date()
       order by o.decided_at desc limit 1`, [patientId, now, String(REFILL_VALID_DAYS), OPEN_STATES], c);
   return o ? { orderId: o.id, no: o.no, left: o.refills_left, validUntil: new Date(new Date(o.decided_at).getTime() + REFILL_VALID_DAYS * DAY).toISOString() } : null;
 }
+
+/** SQL: noch offene Monate einer Person (für Listen im Cockpit), auch wenn daneben schon neu bestellt ist. */
+export const openRefillsSql = (patientId: string) => `coalesce((select max(rf.refills_left) from rx_order rf where rf.patient_id = ${patientId}
+  and rf.status = 'ABGEGEBEN' and rf.decided_at > now() - interval '${REFILL_VALID_DAYS} days'), 0)`;
 
 /** Bucht einen Bezug: Vorrat plus erhaltene Menge. War der Vorrat leer, beginnt ein neuer Abschnitt «gut versorgt». */
 export async function dispense(c: Q, patientId: string, orderId: string, months: number) {
@@ -46,6 +51,7 @@ export async function takeRefill(c: Q, patientId: string, actor: Actor, ip?: str
   await dispense(c, patientId, r.orderId, 1);
   await c.query('update rx_order set refills_left = refills_left - 1 where id = $1', [r.orderId]);
   await audit(c, actor, 'rx.refill_picked_up', 'rx_order', orderNo(r.no), { left: r.left - 1 }, ip);
+  await cancelPending(c, patientId, 'Abgeholt'); // ein geplantes «Später» ist erledigt
   return { left: r.left - 1 };
 }
 
