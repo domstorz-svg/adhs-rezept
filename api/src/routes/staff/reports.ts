@@ -57,8 +57,8 @@ export async function reportRoutes(r: FastifyInstance) {
     const byStatus = await q(`select status, count(*)::int n from rx_order group by status`);
     const [t] = await q(`select round(avg(extract(epoch from decided_at - created_at)) / 3600, 1) hours, count(*)::int n from rx_order where decided_at is not null`);
     const [w] = await q(`select count(*)::int n from rx_order where created_at > now() - interval '7 days'`);
-    const sites = await q(`select s.name, count(o.id)::int orders, count(distinct p.id)::int patients from site s left join patient p on p.site_id = s.id left join rx_order o on o.patient_id = p.id group by s.name order by s.name`);
-    const meds = await q('select m.*, p.ref from medication m join patient p on p.id = m.patient_id');
+    const sites = await q(`select s.name, count(o.id)::int orders, count(distinct p.id)::int patients from site s left join patient p on p.site_id = s.id and p.left_at is null left join rx_order o on o.patient_id = p.id group by s.name order by s.name`);
+    const meds = await q('select m.*, p.ref from medication m join patient p on p.id = m.patient_id where p.left_at is null');
     const openPatients = new Set((await q(`select patient_id from rx_order where status = any($1::order_status[])`, [OPEN_STATES])).map((r) => r.patient_id));
     const gaps = meds.filter((m) => supplyDays(m) === 0).length;
     const atRisk = meds.filter((m) => supplyDays(m) <= 5 && !openPatients.has(m.patient_id)).length;

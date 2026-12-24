@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, Platform, Pressable, StyleSheet, Text, TextInput, TextInputProps, TextStyle, View, ViewStyle } from 'react-native';
 import { AREAS, C, F, S, tint, WEICH, type Area } from './theme';
+import { Icon, type IconName } from './Icon';
 import { fmtStamp, fmtWhen, type Timeline } from './api';
 
 const weich = Easing.bezier(...WEICH);
@@ -28,27 +29,27 @@ export function Big({ children, left }: { children: ReactNode; left?: boolean })
 }
 
 /** Bereichszeichen oben: Zeichen im weichen Kreis. */
-export function Sign({ glyph, a = 'wald' }: { glyph: string; a?: Area }) {
+export function Sign({ icon, a = 'wald' }: { icon: IconName; a?: Area }) {
   const { bf } = AREAS[a];
   return (
     <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[s.sign, { backgroundColor: tint(bf, 15) }]}>
-      <Text style={[s.signGlyph, { color: bf }]}>{glyph}</Text>
+      <Icon name={icon} color={bf} size={26} />
     </View>
   );
 }
 
 /** Knopf = ein Wort in der Bereichsfarbe. Die eine Hauptaktion hat davor einen Kreis mit Pfeil; Nebenaktionen (quiet) einen Winkel. */
-export function Cta({ label, hint, onPress, quiet, disabled, a = 'wald' }: { label: string; hint?: string; onPress: () => void; quiet?: boolean; disabled?: boolean; a?: Area }) {
+export function Cta({ label, hint, onPress, quiet, disabled, icon = 'pfeil', a = 'wald' }: { label: string; hint?: string; onPress: () => void; quiet?: boolean; disabled?: boolean; icon?: IconName; a?: Area }) {
   const { bf, bft } = AREAS[a];
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={hint ? `${label}, ${hint}` : label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
       style={({ pressed }) => [s.cta, pressed && { backgroundColor: tint(bf, 7) }]}>
-      {!quiet && <View style={[s.ctaDot, { backgroundColor: disabled ? C.off : bf }]}><Text style={s.ctaArrow}>→</Text></View>}
+      {!quiet && <View style={[s.ctaDot, { backgroundColor: disabled ? C.off : bf }]}><Icon name={icon} color="#fff" size={22} width={2.2} /></View>}
       <View style={{ flexShrink: 1 }}>
         <Text style={[s.ctaLabel, { color: disabled ? C.sec : bft }, quiet && F.textMed]}>{label}</Text>
         {hint ? <Text style={s.ctaHint}>{hint}</Text> : null}
       </View>
-      {quiet && <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[s.ctaLabel, { color: bft }]}>›</Text>}
+      {quiet && <Icon name="winkel" color={bft} size={18} width={2.2} />}
     </Pressable>
   );
 }
@@ -63,21 +64,22 @@ export function Tile({ label, sub, selected, onPress, a = 'see' }: { label: stri
         <Text style={s.panelLabel}>{label}</Text>
         {sub ? <Text style={s.panelSub}>{sub}</Text> : null}
       </View>
-      <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[s.chev, { color: bft }]}>{selected ? '✓' : '›'}</Text>
+      <Icon name={selected ? 'check' : 'winkel'} color={bft} size={20} width={2.2} />
     </Pressable>
   );
 }
 
 /** Breite Zeile zum Antippen (Termine, Nachrichten, Notfall). */
-export function Wide({ label, sub, onPress, a = 'wald', hint }: { label: string; sub?: string; onPress: () => void; a?: Area; hint?: string }) {
+export function Wide({ label, sub, onPress, a = 'wald', hint, icon }: { label: string; sub?: string; onPress: () => void; a?: Area; hint?: string; icon?: IconName }) {
   const { bf, bft } = AREAS[a];
   return (
     <Pressable accessibilityRole="button" accessibilityHint={hint} onPress={onPress} style={({ pressed }) => [s.panel, { backgroundColor: tint(bf, pressed ? 20 : 13) }]}>
+      {icon && <Icon name={icon} color={bf} />}
       <View style={{ flex: 1 }}>
         <Text style={s.panelLabel}>{label}</Text>
         {sub ? <Text style={s.panelSub}>{sub}</Text> : null}
       </View>
-      <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[s.chev, { color: bft }]}>›</Text>
+      <Icon name="winkel" color={bft} size={20} width={2.2} />
     </Pressable>
   );
 }
@@ -94,25 +96,34 @@ export function Card({ children, style, a = 'wald', plain }: { children: ReactNo
   return <Animated.View style={[s.card, !plain && { backgroundColor: tint(AREAS[a].bf, 9) }, { opacity: v, transform: move }, style]}>{children}</Animated.View>;
 }
 
-/** Wer ist dran: Punkt und Wort in der Bereichsfarbe. */
-export function Whose({ you, label, a }: { you: boolean; label?: string; a?: Area }) {
+/** Wer ist dran: Zeichen und Wort in der Bereichsfarbe. */
+export function Whose({ you, label, a, icon }: { you: boolean; label?: string; a?: Area; icon?: IconName }) {
   const { bf, bft } = AREAS[a ?? (you ? 'see' : 'pflaume')];
   return (
     <View style={s.whose}>
-      <View style={[s.whoseDot, { backgroundColor: bf }]} />
+      {icon ? <Icon name={icon} color={bf} size={22} /> : <View style={[s.whoseDot, { backgroundColor: bf }]} />}
       <Text style={[s.whoseText, { color: bft }]}>{label ?? (you ? 'Du bist dran' : 'Praxis ist dran')}</Text>
     </View>
   );
 }
 
+/** Ruhiger Textknopf für Nebenwege. */
+export function Link({ label, onPress, a = 'wald', disabled }: { label: string; onPress: () => void; a?: Area; disabled?: boolean }) {
+  return (
+    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({ pressed }) => [s.link, pressed && { backgroundColor: tint(AREAS[a].bf, 9) }]}>
+      <Text style={[s.linkText, { color: AREAS[a].bft }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
 /** Auswahl ohne Kapsel: Fläche, gewählt mit Häkchen. */
-export function Chip({ label, selected, onPress, a = 'wald' }: { label: string; selected?: boolean; onPress: () => void; a?: Area }) {
+export function Chip({ label, selected, onPress, a = 'wald', grow }: { label: string; selected?: boolean; onPress: () => void; a?: Area; grow?: boolean }) {
   const { bf, bft } = AREAS[a];
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ selected }} aria-pressed={selected === undefined ? undefined : !!selected} onPress={onPress}
-      style={({ pressed }) => [s.chip, { backgroundColor: tint(bf, selected ? 26 : pressed ? 18 : 11) }]}>
-      <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-        {selected && <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no" style={[s.chipText, { color: bft }]}>✓</Text>}
+      style={({ pressed }) => [s.chip, grow && { flex: 1, paddingHorizontal: 4 }, { backgroundColor: tint(bf, selected ? 26 : pressed ? 18 : 11) }]}>
+      <View style={{ flexDirection: grow ? 'column' : 'row', gap: grow ? 0 : 6, alignItems: 'center' }}>
+        {selected && <Icon name="check" color={bft} size={16} width={2.6} />}
         <Text style={[s.chipText, { color: selected ? bft : C.ink }, selected && F.textSemi]}>{label}</Text>
       </View>
     </Pressable>
@@ -152,7 +163,7 @@ export function Track({ status, timeline, a = 'pflaume' }: { status: string; tim
         return (
           <View key={n} style={s.stop}>
             {done
-              ? <Text aria-hidden style={[s.doneMark, { color: bf }]}>✓</Text>
+              ? <Icon name="check" color={bf} size={16} width={2.6} />
               : <View style={[s.dot, { backgroundColor: bf, opacity: now ? 1 : 0.18 }, now && { transform: [{ scale: 1.4 }] }]} />}
             <Text style={[s.stopText, now && { color: bft, ...F.textSemi }]}>{n}</Text>
             {stamp(k) ? <Text style={s.stamp}>{stamp(k)}</Text> : null}
@@ -181,7 +192,7 @@ export function Check({ a = 'salbei' }: { a?: Area }) {
   useEffect(() => { if (reduced) v.setValue(1); else Animated.timing(v, { toValue: 1, duration: 550, easing: weich, useNativeDriver: true }).start(); }, [v, reduced]);
   return (
     <Animated.View style={[s.check, { backgroundColor: tint(bf, 15), transform: [{ scale: v }] }]}>
-      <Text style={[s.checkMark, { color: bf }]}>✓</Text>
+      <Icon name="check" color={bf} size={56} width={1.9} />
     </Animated.View>
   );
 }
@@ -208,7 +219,7 @@ export function PinPad({ length = 6, value, onChange, disabled }: { length?: num
           <Pressable key={i} disabled={disabled} accessibilityRole="button" accessibilityLabel={k === '⌫' ? 'Löschen' : k}
             onPress={() => onChange(k === '⌫' ? value.slice(0, -1) : value.length < length ? value + k : value)}
             style={({ pressed }) => [s.key, pressed && { backgroundColor: tint(C.wald, 9) }]}>
-            <Text style={s.keyText}>{k}</Text>
+            {k === '⌫' ? <Icon name="loeschen" color={C.ink} size={28} /> : <Text style={s.keyText}>{k}</Text>}
           </Pressable>
         ))}
       </View>
@@ -220,20 +231,19 @@ export const s = StyleSheet.create({
   text: { ...F.text, fontSize: S.s, lineHeight: 26, color: C.ink },
   big: { ...F.display, fontSize: S.l, lineHeight: 38, color: C.ink, textAlign: 'center' },
   sign: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', alignSelf: 'center' },
-  signGlyph: { fontSize: 24, lineHeight: 28 },
   cta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, minHeight: 56, paddingHorizontal: 6, borderRadius: 20, alignSelf: 'center' },
   ctaDot: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  ctaArrow: { color: '#fff', fontSize: 22, lineHeight: 24, ...F.textSemi },
   ctaLabel: { ...F.textSemi, fontSize: S.s },
   ctaHint: { ...F.text, fontSize: 16, color: C.sec, marginTop: 2 },
   panel: { borderRadius: 20, paddingVertical: 12, paddingLeft: 18, paddingRight: 18, minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 10 },
   panelLabel: { ...F.textMed, fontSize: S.s, color: C.ink },
   panelSub: { ...F.text, fontSize: 16, color: C.sec, marginTop: 3 },
-  chev: { ...F.textSemi, fontSize: 24, lineHeight: 26 },
   card: { borderRadius: 20, paddingVertical: 20, paddingHorizontal: 20, gap: 14 },
   whose: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'center' },
   whoseDot: { width: 8, height: 8, borderRadius: 4 },
   whoseText: { ...F.textSemi, fontSize: 16 },
+  link: { alignSelf: 'center', minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 14 },
+  linkText: { ...F.textMed, fontSize: 17, textAlign: 'center' },
   chip: { borderRadius: 14, paddingVertical: 10, paddingHorizontal: 14, minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center' },
   chipText: { ...F.text, fontSize: 17 },
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, justifyContent: 'center' },
@@ -241,11 +251,9 @@ export const s = StyleSheet.create({
   track: { flexDirection: 'row', marginVertical: 6 },
   stop: { flex: 1, alignItems: 'center', gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4, marginTop: 4, marginBottom: 2 },
-  doneMark: { ...F.textSemi, fontSize: 13, lineHeight: 14 },
   stamp: { ...F.text, fontSize: 14, color: C.sec, textAlign: 'center', fontVariant: ['tabular-nums'] },
   stopText: { ...F.text, fontSize: 15, color: C.sec, textAlign: 'center' },
   check: { width: 104, height: 104, borderRadius: 52, alignItems: 'center', justifyContent: 'center' },
-  checkMark: { fontSize: 50, ...F.textSemi },
   field: { borderBottomWidth: 1.5, paddingVertical: 12, paddingHorizontal: 2, fontSize: 26, color: C.ink, ...F.textMed, textAlign: 'center', letterSpacing: 3 },
   pinDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5, borderColor: C.line },
   pad: { flexDirection: 'row', flexWrap: 'wrap', width: 282, justifyContent: 'space-between', rowGap: 10 },

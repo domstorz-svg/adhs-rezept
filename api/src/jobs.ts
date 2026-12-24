@@ -4,6 +4,7 @@ import { expireStale } from './orderState.js';
 import { prepareAll } from './autopilot.js';
 import { planAll, sendDue } from './reminders.js';
 import { planIntakeAll, sendIntake } from './intake.js';
+import { runRetention } from './retention.js';
 
 export const JOB_NAME = 'takt';
 export const JOB_INTERVAL_MS = 5 * 60_000;
@@ -17,7 +18,8 @@ export async function runJobs() {
   const pushes = await sendDue();
   const intakePlanned = await planIntakeAll();
   const intakePushes = await sendIntake();
-  return { stale, ...ap, planned, pushes, intakePlanned, intakePushes };
+  const retention = await runRetention();
+  return { stale, ...ap, planned, pushes, intakePlanned, intakePushes, retention };
 }
 
 /**

@@ -99,7 +99,7 @@ Patienten-App: Code `DEMO-LUCA` + Jahrgang `1991` (Luca M.) oder `DEMO-ELENA` + 
 Bekannte Restrisiken (vor Pilot klären):
 
 - Rate-Limits und Login-Sperre arbeiten pro IP: hinter einem Proxy `TRUST_PROXY=<Proxy-IP>` setzen (das Log warnt, wenn es fehlt). Rate-Limits liegen im Speicher eines Prozesses; bei mehreren Instanzen einen gemeinsamen Speicher (Redis) verwenden.
-- Standorte von Personal lassen sich noch nicht im Cockpit ändern (nur per Datenbank/Seed).
+- Das nächtliche Löschen nach Fristen ist gebaut, aber aus (`RETENTION_PURGE`), bis die Praxis die Fristen bestätigt ([Löschkonzept](docs/recht/LOESCHKONZEPT.md)).
 - Admin kann App-Geräte abmelden, aber keine Codes ausgeben: Das ist die sichere Variante, verlangt aber, dass immer eine MPA erreichbar ist.
 
 ## Entscheidungen ohne Rückfrage (sichere Variante gewählt)
@@ -148,7 +148,7 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 |---|---|---|
 | 1 Bestellkern | 100 % | – |
 | 2 Vorrats-Engine | 100 % | – |
-| 3 Autopilot | 95 % | Erinnerung an jeden Monatsbezug bei 3-Monats-Rezepten |
+| 3 Autopilot | 100 % | – (Monatsbezug bei 3-Monats-Rezepten seit 24.12.2026) |
 | 4 Erinnerungs-Leiter | 90 % | echter Push-Versand braucht ein EAS-Projekt und `PUSH_PROVIDER=expo`; Stufe 4 (Vertrauensperson) ist Horizont 2 |
 | 5 Fokus-Strasse | 100 % | – |
 | 6 Warnstufen | 100 % | – |
@@ -163,6 +163,14 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 **Pilot-Reife: geschätzt 70 %** (vorher 60 %). Laut Konzept nur nach Rückfrage und deshalb nicht angefangen: Passkeys, Trennung Identitäts-/Gesundheitsdatenbank, Schlüsselrotation, Apotheken-Rückmeldelink per HIN, KIS über FHIR. Dazu kommen Hosting in der Schweiz, externer Pentest und DSFA.
 
 Reihenfolge zum Mergen: #1 → #2 → … → #11 (gestapelt, jeder PR baut auf dem vorherigen auf).
+
+## Ausbau 24.12.2026
+
+- **3-Monats-Rezept, Monat für Monat**: Beim ersten Abholen fragt die App, wie viel es gab. Sind noch Monate offen, erinnert sie ans Abholen statt neu zu bestellen; der Autopilot wartet so lange. Vorher zählte sie sofort 3 Monate dazu, auch wenn die Apotheke nur einen abgab. Offene Bezüge gelten 92 Tage ab Freigabe (`REFILL_VALID_DAYS`).
+- **App**: Hauptknopf ohne Scrollen sichtbar, Einnahme als eine Zeile, «Ich» als Übersicht mit einer Sache pro Seite, eigene Symbole statt Schriftzeichen, Verlauf der letzten 4 Wochen, Reise-Bescheinigung in drei Fragen, Apotheke selbst wechseln, Bestellung zurückziehen, Termin absagen, klare Meldung ohne Verbindung.
+- **Cockpit**: Austritt eintragen und zurücknehmen (MPA), Standorte von Konten ändern (Admin), Patientensuche in der Verwaltung, alle Protokoll-Einträge in Worten.
+- **Löschen nach Fristen** als nächtlicher Job, standardmässig aus.
+- **Web-Demo ohne Server** (`EXPO_PUBLIC_DEMO=1`): alle neuen Funktionen, dazu «7 Tage vorspulen».
 
 ## Zusammenfassung Nachtarbeit (29./30.11.2026)
 

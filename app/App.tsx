@@ -49,7 +49,7 @@ export default function App() {
         {state.kind === 'locked' && <Unlock device={state.device} onDone={unlocked} onReset={async () => { await forgetDevice(); setState({ kind: 'activate' }); }} />}
         {state.kind === 'ready' && <Main onLogout={logout} toast={showToast} />}
       </View>
-      {toast && <View style={st.toast} accessibilityLiveRegion="polite"><Text style={st.toastText}>{toast}</Text></View>}
+      {toast && <View pointerEvents="none" style={st.toast} accessibilityLiveRegion="polite"><Text style={st.toastText}>{toast}</Text></View>}
     </View>
   );
 }

@@ -32,7 +32,7 @@ ADHS-Medikamente wie Methylphenidat oder Lisdexamfetamin unterstehen dem Betäub
 | Artikel | Punkt | Stand |
 |---|---|---|
 | Art. 5 lit. c | Gesundheitsdaten sind besonders schützenswert: Feld-Verschlüsselung, an Person gebunden | ✅ |
-| Art. 6 Abs. 4 | Löschfristen ([Löschkonzept](LOESCHKONZEPT.md)) | 📝 Fristen festlegen, Lösch-Job ⏳ |
+| Art. 6 Abs. 4 | Löschfristen ([Löschkonzept](LOESCHKONZEPT.md)) | 📝 Fristen festlegen, dann Lösch-Job einschalten (gebaut) |
 | Art. 7 | Datenschutz durch Technik und Voreinstellungen: Push aus, Einnahme-Erinnerung aus, Leitung nur pseudonymisiert | ✅ |
 | Art. 8 | Datensicherheit: 2FA, Rollen, Protokoll, Verschlüsselung, Selbsttest ([Bericht](../sicherheit/SELBSTTEST.md)) | ✅, externer Pentest ⏳ |
 | Art. 9 | Auftragsbearbeitung: AVV mit Hoster (Schweiz) und ggf. externem Betrieb | ⏳ |

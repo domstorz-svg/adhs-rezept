@@ -90,6 +90,7 @@ export async function seed() {
         ['EINGETROFFEN', { type: 'PHARMACY', label: 'Apotheke' } as any, 'Apotheke meldet: eingetroffen', x.ready],
         ['ABGEGEBEN', P, 'Patient hat abgeholt', x.picked],
       ];
+      if (x.picked !== undefined) await c.query('insert into dispense (patient_id, order_id, months, at) values ($1,$2,$3,$4)', [x.pt.p, id, x.months, ago(x.picked)]);
       let prev: State | null = null;
       for (const [to, actor, reason, d] of steps) {
         if (d === undefined) break;

@@ -65,6 +65,10 @@ Alarm per SMS/E-Mail an zwei Personen. Die Endpunkte enthalten keine Personendat
 
 Logs: `docker compose … logs --since 1h web worker`. Die API protokolliert keine Anfrage-Inhalte, Cookies oder Tokens; Caddy filtert sie ebenfalls.
 
+## Löschen nach Fristen
+
+`RETENTION_PURGE=true` in `.env` schaltet den nächtlichen Lösch-Job ein (2 bis 4 Uhr, Rolle `worker`). Er entfernt alte Einnahme-Notizen, Erinnerungen und Benachrichtigungen (90 Tage) und ausgetretene Personen (2 Jahre). **Das ist endgültig**: erst einschalten, wenn die Praxis die Fristen im [Löschkonzept](recht/LOESCHKONZEPT.md) bestätigt hat, und vorher in der Testumgebung laufen lassen.
+
 ## Backups
 
 - Täglich 02:15 per cron: `ops/backup.sh` (verschlüsselt mit age, Kopie per rclone in den Object Storage). Aufbewahrung lokal 35 Tage, im Object Storage per Lebenszyklus-Regel 90 Tage.

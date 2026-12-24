@@ -49,6 +49,9 @@ test.describe('Cockpit: Barrierefreiheit', () => {
     await check(page, 'Verwaltung');
     await page.getByRole('button', { name: 'Patient anlegen' }).click();
     await check(page, 'Patient anlegen');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Austritt von/ }).first().click();
+    await check(page, 'Austritt');
   });
 
   test('Bewegung reduzieren und 200 % Schriftgrösse', async ({ browser }) => {

@@ -7,9 +7,10 @@ import { decrypt, encJson, encrypt, newToken, sha256 } from '../crypto.js';
 import { audit, type Actor } from '../audit.js';
 import { HttpError, parse } from '../http.js';
 import { requirePatient } from '../patientAuth.js';
-import { CHECKIN, CONTROL_INTERVAL_DAYS, DAY, REMIND_AT_DAYS, controlDue, orderNo, supplyDays, tabletsLeft } from '../domain.js';
+import { CHECKIN, CONTROL_INTERVAL_DAYS, DAY, REMIND_AT_DAYS, controlDue, orderNo, supplyDays } from '../domain.js';
 import { OPEN_STATES, events, logEvent, transition } from '../orderState.js';
-import { supply } from '../supply.js';
+import { supply, zurichDate } from '../supply.js';
+import { dispense, openRefill, refillDue, takeRefill } from '../refill.js';
 import { orderFlags, prepareFor, sendPrepared } from '../autopilot.js';
 import { SNOOZE, cancelPending, planFor, snooze } from '../reminders.js';
 import { isExpoToken } from '../push.js';
@@ -144,6 +145,7 @@ export async function patientRoutes(app: FastifyInstance) {
       const rem = await one('select remind_at from reminder where patient_id = $1 and not done and remind_at > now() order by remind_at limit 1', [pid]);
       const sup = supply(p);
       const days = sup.days;
+      const refill = await openRefill(pool, pid);
       const fullName = decrypt(p.name_enc, ctx.patientName(pid));
       return {
         firstName: fullName.split(' ')[0],
@@ -155,6 +157,8 @@ export async function patientRoutes(app: FastifyInstance) {
         streakDays: Math.floor((Date.now() - new Date(p.supply_ok_since).getTime()) / DAY),
         // «Tage gut versorgt»: fällt nie auf 0. Nach einer Lücke beginnt ein neuer Abschnitt, die Gesamtsumme bleibt.
         care: { totalDays: p.covered_days_before + Math.floor((Date.now() - new Date(p.supply_ok_since).getTime()) / DAY), since: p.supply_ok_since, newSection: p.covered_days_before > 0 },
+        // Teilbezug: vom 3-Monats-Rezept ist noch etwas abzuholen, keine neue Bestellung nötig.
+        refill: refill ? { left: refill.left, due: refillDue(days), validUntil: refill.validUntil } : null,
         emergencyAvailable: days < EMERGENCY_BELOW_DAYS,
         intake: await intakeToday(pool, pid),
         controlDueBy: p.last_control_at ? new Date(new Date(p.last_control_at).getTime() + CONTROL_INTERVAL_DAYS * DAY).toISOString() : null,
@@ -296,24 +300,63 @@ export async function patientRoutes(app: FastifyInstance) {
       });
     });
 
+    // Abgeholt. Bei 3 Monaten gibt die Apotheke meist nur einen Monat ab: Die Person sagt, was sie wirklich bekommen hat.
     r.post('/api/patient/orders/current/pickup', async (req) => {
+      const b = parse(z.object({ months: z.union([z.literal(1), z.literal(3)]).optional() }), req.body ?? {});
       const pid = req.patient!.patient_id;
       return tx(async (c) => {
-        const o = await one(`select o.*, m.tablets_per_day, m.tablets_on_hand, m.counted_at, m.pause_weekdays from rx_order o join medication m on m.id = o.medication_id where o.patient_id = $1 and o.status = 'EINGETROFFEN' for update of o`, [pid], c);
+        const o = await one(`select * from rx_order where patient_id = $1 and status = 'EINGETROFFEN' for update`, [pid], c);
         if (!o) throw new HttpError(409, 'Nichts zum Abholen');
-        const left = tabletsLeft(o);
-        const added = Math.ceil(o.approved_months * 30 * o.tablets_per_day);
-        if (left === 0) {
-          // Lücke: bisherigen Abschnitt (bis zum ersten leeren Tag) zur Gesamtsumme, neuer Abschnitt ab jetzt.
-          const pt = await one('select supply_ok_since from patient where id = $1', [pid], c);
-          const section = Math.max(0, Math.floor((new Date(supply(o).emptyOn).getTime() - new Date(pt.supply_ok_since).getTime()) / DAY));
-          await c.query('update patient set covered_days_before = covered_days_before + $2 where id = $1', [pid, section]);
-        }
-        await transition(c, o.id, 'ABGEGEBEN', await actorOf(req), { reason: 'Patient hat abgeholt', action: 'rx.picked_up', ip: req.ip, set: { picked_up_at: new Date() } });
-        await c.query('update medication set tablets_on_hand = $2, counted_at = now() where id = $1', [o.medication_id, left + added]);
-        if (left === 0) await c.query('update patient set supply_ok_since = now() where id = $1', [pid]);
-        return { ok: true };
+        const got = Math.min(b.months ?? 1, o.approved_months);
+        await transition(c, o.id, 'ABGEGEBEN', await actorOf(req), { reason: 'Patient hat abgeholt', action: 'rx.picked_up', ip: req.ip, set: { picked_up_at: new Date() }, details: { months: got } });
+        await c.query('update rx_order set refills_left = 0 where patient_id = $1 and id <> $2 and refills_left > 0', [pid, o.id]);
+        await c.query('update rx_order set refills_left = $2 where id = $1', [o.id, o.approved_months - got]);
+        await dispense(c, pid, o.id, got);
+        return { ok: true, refillsLeft: o.approved_months - got };
       });
+    });
+
+    // Teilbezug: nächsten Monat desselben Rezepts abgeholt.
+    r.post('/api/patient/refill', async (req) =>
+      tx(async (c) => ({ ok: true, ...(await takeRefill(c, req.patient!.patient_id, await actorOf(req), req.ip)) })));
+
+    // Stammapotheke selbst wechseln, solange kein Rezept unterwegs ist oder dort liegt.
+    r.get('/api/patient/pharmacies', async (req) =>
+      q(`select ph.id, ph.name, ph.city, ph.id = p.pharmacy_id as current from pharmacy ph, patient p where p.id = $1 order by ph.name`, [req.patient!.patient_id]));
+    r.post('/api/patient/pharmacy', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
+      const b = parse(z.object({ pharmacyId: z.string().uuid() }), req.body);
+      const pid = req.patient!.patient_id;
+      return tx(async (c) => {
+        await c.query('select id from patient where id = $1 for update', [pid]);
+        const ph = await one('select id, name from pharmacy where id = $1', [b.pharmacyId], c);
+        if (!ph) throw new HttpError(404, 'Diese Apotheke gibt es nicht');
+        const bound = await one(`select 1 from rx_order where patient_id = $1 and status in ('FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN') for update`, [pid], c);
+        if (bound || (await openRefill(c, pid))) throw new HttpError(409, 'Dein Rezept ist schon für die bisherige Apotheke bestimmt. Schreib der Praxis, wenn es dringend ist.', 'RX_BOUND');
+        await c.query('update patient set pharmacy_id = $2 where id = $1', [pid, ph.id]);
+        await audit(c, await actorOf(req), 'patient.pharmacy_changed', 'patient', req.patient!.ref, { pharmacy: ph.name }, req.ip);
+        return { ok: true, pharmacy: ph.name };
+      });
+    });
+
+    // Verlauf für die Person selbst (und fürs Arztgespräch): Einnahme der letzten 28 Tage, letzte Bestellungen mit Antworten.
+    r.get('/api/patient/history', async (req) => {
+      const pid = req.patient!.patient_id;
+      const now = new Date();
+      const [m] = await q('select dose_schema, tablets_per_day, pause_weekdays from medication where patient_id = $1', [pid]);
+      const logs = await q(`select to_char(day, 'YYYY-MM-DD') as day, dose, taken from intake_log where patient_id = $1 and day > current_date - 40`, [pid]);
+      const [y, mo, d] = zurichDate(now);
+      const days = Array.from({ length: 28 }, (_, i) => {
+        const at = new Date(Date.UTC(y, mo - 1, d - 27 + i));
+        const day = at.toISOString().slice(0, 10);
+        const own = logs.filter((l) => l.day === day);
+        const state = own.some((l) => l.taken) ? 'taken' : own.length ? 'skipped' : (m.pause_weekdays as number[]).includes(at.getUTCDay()) ? 'pause' : 'none';
+        return { day, state };
+      });
+      const rows = await q(`select * from rx_order where patient_id = $1 and status <> 'VORBEREITET' order by created_at desc limit 12`, [pid]);
+      return {
+        days,
+        orders: rows.map((o) => ({ id: o.id, no: orderNo(o.no), status: o.status, months: o.approved_months ?? o.months, createdAt: o.created_at, pickedUpAt: o.picked_up_at, checkin: o.needs_checkin ? {} : decJson(o.checkin_enc, ctx.checkin(pid)) ?? {} })),
+      };
     });
 
     // Patient zieht die eigene Bestellung zurück (solange die Ärztin noch nicht freigegeben hat).
@@ -384,6 +427,19 @@ export async function patientRoutes(app: FastifyInstance) {
         }
         await audit(c, await actorOf(req), 'appointment.booked', 'appointment_slot', id, { at: s.starts_at, order: o ? orderNo(o.no) : null }, req.ip);
         return { ok: true, orderReturned: !!o };
+      });
+    });
+
+    // Termin absagen. Kam eine Bestellung nur wegen dieses Termins zurück zur Ärztin, wartet sie danach wieder auf einen Termin.
+    r.post('/api/patient/slots/cancel', async (req) => {
+      const pid = req.patient!.patient_id;
+      return tx(async (c) => {
+        const s = await one('update appointment_slot set patient_id = null, booked_at = null where patient_id = $1 and starts_at > now() returning id, starts_at', [pid], c);
+        if (!s) throw new HttpError(409, 'Kein Termin gebucht', 'NO_APPOINTMENT');
+        const o = await one(`select id, flags from rx_order where patient_id = $1 and status = 'GESENDET' and flags ? 'TERMIN_GEBUCHT' for update`, [pid], c);
+        if (o) await transition(c, o.id, 'KONTROLLE', await actorOf(req), { reason: 'Kontrolltermin abgesagt', action: 'order.appointment_cancelled', ip: req.ip, set: { flags: (o.flags as string[]).filter((f) => f !== 'TERMIN_GEBUCHT') } });
+        await audit(c, await actorOf(req), 'appointment.cancelled', 'appointment_slot', s.id, { at: s.starts_at }, req.ip);
+        return { ok: true, orderWaiting: !!o };
       });
     });
 

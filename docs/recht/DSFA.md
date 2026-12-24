@@ -61,7 +61,7 @@ Mit den Massnahmen oben schätzt die Entwicklung das Restrisiko als **gering bis
 |---|---|
 | Eigener Sicherheitstest | ✅ [Selbsttest](../sicherheit/SELBSTTEST.md), keine Lücke gefunden |
 | Auskunft pro Person | ✅ gebaut und getestet |
-| Löschkonzept | 📝 [Entwurf](LOESCHKONZEPT.md), Fristen durch die Praxis festlegen; Lösch-Job vor dem Pilot bauen |
+| Löschkonzept | 📝 [Entwurf](LOESCHKONZEPT.md), Fristen durch die Praxis festlegen; Lösch-Job ist gebaut und bis dahin ausgeschaltet |
 | Datenschutzerklärung App | 📝 [Entwurf](DATENSCHUTZERKLAERUNG-APP.md) |
 | Push | ✅ Entscheid: Standard aus, nur mit Einwilligung |
 | Rechtliche Punkte gesammelt | 📝 [Rechts-Checkliste](RECHTS-CHECKLISTE.md) |

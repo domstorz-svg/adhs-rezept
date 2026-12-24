@@ -57,7 +57,7 @@ Unter 4 Tagen Vorrat erscheint ein ruhiger Knopf, ohne Rot, ohne Fragen. Die Bes
 
 | | |
 |---|---|
-| <img src="screenshots/app-04-heute.png" width="240" alt="Heute-Karte mit Tablettenreihe"> | **Heute**: Die Tablettenreihe zeigt den Vorrat als Bild. Bei wenig Vorrat steht oben **«Du bist dran»**. **Nachbestellen** antippen. «Nicht jetzt?» bietet nur konkrete Zeitpunkte: heute 18:00, morgen nach dem Aufstehen, wenn ich zu Hause bin. |
+| <img src="screenshots/app-04-heute.png" width="240" alt="Heute-Karte mit Tablettenreihe"> | **Heute**: Die Tablettenreihe zeigt den Vorrat als Bild. Bei wenig Vorrat steht oben **«Du bist dran»**. **Nachbestellen** antippen. **Später** bietet nur konkrete Zeitpunkte: heute 18:00, morgen nach dem Aufstehen, wenn ich zu Hause bin. |
 | <img src="screenshots/app-05-frage1.png" width="240" alt="Frage 1 von 4"> | Eine Frage pro Bildschirm, **«Frage 1 von 4»** oben rechts. Ein Tipp auf eine Antwort genügt, es geht von selbst weiter. Ein versehentlicher Doppeltipp überspringt keine Frage. |
 | <img src="screenshots/app-06-zusammenfassung.png" width="240" alt="Zusammenfassung"> | **Alles richtig?** Eine Antwort antippen, um sie zu ändern. Danach geht es direkt hierher zurück. **Senden**. |
 | <img src="screenshots/app-07-gesendet.png" width="240" alt="Gesendet"> | **«Gesendet. Fertig.»** Mehr muss die Patientin nicht tun. |
@@ -134,17 +134,19 @@ Hinter jedem Schritt steht die Zustandsmaschine des Bestellkerns (`api/src/order
 
 | | |
 |---|---|
-| <img src="screenshots/app-09-bereit.png" width="240" alt="Liegt bereit"> | In der App: **«Liegt bereit in der Apotheke …»**, wieder **«Du bist dran»**. Nach dem Abholen **Abgeholt** antippen. |
+| <img src="screenshots/app-09-bereit.png" width="240" alt="Liegt bereit"> | In der App: **«Liegt bereit in der Apotheke …»**, wieder **«Du bist dran»**. Nach dem Abholen **Abgeholt** antippen. Bei 3 Monaten fragt die App, ob es 1 Monat oder alles gab, und erinnert später an den Rest. |
 | <img src="screenshots/app-10-abgeholt.png" width="240" alt="Vorrat aufgefüllt"> | Der Vorrat ist aufgefüllt, die nächste Erinnerung kommt von selbst. |
 | <img src="screenshots/app-11-termine.png" width="240" alt="Termine"> | **Termine**: freie Video-Kontrollen, ein Tipp bucht. Wartet eine Bestellung auf eine Kontrolle, geht sie mit dem Termin zurück zur Ärztin. |
 | <img src="screenshots/app-12-nachrichten.png" width="240" alt="Nachrichten"> | **Nachrichten**: sicher zwischen Patientin und Praxis, verschlüsselt gespeichert, keine Mail. |
-| <img src="screenshots/app-13-ich.png" width="240" alt="Ich"> | **Ich**: Medikament, Autopilot, **Erinnerungen** (Anker «nach dem Aufstehen» und «wenn ich zu Hause bin»), Vorrat korrigieren, angemeldete Geräte, **Alle Geräte abmelden**, **App sperren**. |
+| <img src="screenshots/app-13-ich.png" width="240" alt="Ich"> | **Ich**: alles auf einen Blick mit den aktuellen Werten. Jede Zeile öffnet eine kurze Seite: Verlauf, Einnahme, Vorrat nachzählen, Autopilot, Apotheke, Reisen, Erinnerungen, Geräte. |
+| <img src="screenshots/app-15-verlauf.png" width="240" alt="Verlauf"> | **Dein Verlauf**: vier Wochen Einnahme und die letzten Bestellungen mit den Antworten. Leere Tage bleiben leer, ohne Vorwurf. |
+| <img src="screenshots/app-16-reise.png" width="240" alt="Reise"> | **Reisen**: drei Fragen, dann geht die Anfrage für die Bescheinigung an die Praxis. |
 
-**Tägliche Einnahme** (unter **Ich** einschalten, Standard 07:30, bei Plänen wie 1-1-0 optional eine zweite Uhrzeit): Der Push sagt nur «Guten Morgen ☀️ Kurz an dich denken». Auf **Heute** genügt ein Tipp **Genommen**, der Vorrat zählt mit. **Heute ausgelassen** lässt die Tablette im Vorrat. Wer nichts tippt, bekommt keinen Vorwurf: Am nächsten Tag ist der Punkt einfach wieder offen.
+**Tägliche Einnahme** (unter **Ich** einschalten, Standard 07:30, bei Plänen wie 1-1-0 optional eine zweite Uhrzeit): Der Push sagt nur «Guten Morgen ☀️ Kurz an dich denken». Auf **Heute** genügt ein Tipp **Genommen**, der Vorrat zählt mit. **Ausgelassen** lässt die Tablette im Vorrat. Wer nichts tippt, bekommt keinen Vorwurf: Am nächsten Tag ist der Punkt einfach wieder offen.
 
 | | |
 |---|---|
-| <img src="screenshots/app-14-einnahme.png" width="240" alt="Einnahme notieren"> | Oben auf **Heute**: Uhrzeit, **Genommen** («Vorrat zählt mit»), **Heute ausgelassen**. Danach «✓ Heute notiert». |
+| <img src="screenshots/app-14-einnahme.png" width="240" alt="Einnahme notieren"> | Oben auf **Heute** in einer Zeile: Uhrzeit, **Genommen**, **Ausgelassen**. Danach «Heute notiert». |
 
 **Erinnerungs-Leiter** (läuft im Hintergrund, alle 5 Minuten): 10 Tage vor leer ein Push am Morgen-Anker, 7 Tage eine Zahl auf dem App-Symbol, 5 Tage ein Push am Abend-Anker, 2 Tage sieht die MPA die Person im Cockpit. Höchstens eine Erinnerung pro Tag, nie zwischen 21 und 7 Uhr, Schluss sobald bestellt ist. Der Push sagt nur «Es gibt etwas Neues in der App.». In der Demo werden Pushs nicht verschickt, sondern nur protokolliert (`PUSH_PROVIDER=expo` schaltet den Versand ein).
 

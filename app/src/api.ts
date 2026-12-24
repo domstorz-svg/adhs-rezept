@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import { demoApi } from './demo';
 
 // Offline-Demo ohne Server (EXPO_PUBLIC_DEMO=1), z. B. für eine reine Web-Vorschau.
-const DEMO = process.env.EXPO_PUBLIC_DEMO === '1';
+export const DEMO = process.env.EXPO_PUBLIC_DEMO === '1';
 
 // Native App: Adresse der API aus EXPO_PUBLIC_API_URL. Web-Vorschau: gleiche Herkunft.
 const BASE = process.env.EXPO_PUBLIC_API_URL ?? (Platform.OS === 'web' ? '' : 'http://localhost:8080');
@@ -44,7 +44,7 @@ export async function api<T = any>(path: string, body?: unknown, auth = true, ba
 }
 
 // Antwort-Formen aus dem gemeinsamen Vertrag (nur Typen, kein Code im Bundle).
-export type { PatientHome as Home, Timeline } from '../../contract';
+export type { PatientHome as Home, PatientHistory, PharmacyChoice, Timeline } from '../../contract';
 
 const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 const pad = (n: number) => String(n).padStart(2, '0');

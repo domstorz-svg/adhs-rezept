@@ -20,7 +20,7 @@ export async function orderRoutes(r: FastifyInstance) {
     const sc = scopeParams(u);
     const [f] = await q(`select count(*)::int n from rx_order o join patient p on p.id = o.patient_id where o.status = 'GESENDET' and ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...sc]);
     const [v] = await q(`select count(*)::int n from rx_order o join patient p on p.id = o.patient_id where o.status = any($3::order_status[]) and ${inScope(1)}`, [...sc, SHIPPING_STATES]);
-    const pts = await q(`select p.last_control_at from patient p where ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...sc]);
+    const pts = await q(`select p.last_control_at from patient p where p.left_at is null and ($1::uuid is null or p.doctor_id = $1) and ${inScope(2)}`, [u.role === 'ARZT' ? u.id : null, ...sc]);
     const [m] = await q(`select count(*)::int n from message m join patient p on p.id = m.patient_id where m.from_patient and m.read_at is null and ${inScope(1)}`, sc);
     const luecke = u.role === 'ARZT' || u.role === 'MPA' ? (await gaps(u)).length : 0;
     return { freigabe: f.n, versand: v.n, recall: pts.filter((p) => controlDue(p.last_control_at)).length, nachrichten: m.n, luecke };

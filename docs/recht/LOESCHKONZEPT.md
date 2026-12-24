@@ -22,7 +22,7 @@ Die Plattform ist **keine Krankengeschichte**. Was für die Behandlung zählt (V
 
 ## Ablauf beim Austritt
 
-1. MPA klickt im Cockpit **«Alle Geräte abmelden»** (gibt es bereits). Die App ist damit sofort gesperrt.
+1. MPA klickt im Cockpit unter Verwaltung **«Austritt»**. Die App ist damit sofort gesperrt, eine offene Bestellung wird zurückgezogen, künftige Termine werden frei. Ein Versehen lässt sich mit «Austritt zurücknehmen» korrigieren.
 2. Die Person bekommt keine Erinnerungen und keinen Push mehr.
 3. Nach Ablauf der Frist löscht ein nächtlicher Job die Daten der Person in einem Schritt.
 4. Auf Wunsch der Person vorher: **Auskunft exportieren** (Cockpit, Nachrichten), Datei der Person übergeben.
@@ -37,6 +37,7 @@ Möglich, sofern keine Aufbewahrungspflicht entgegensteht. Weil die Plattform ke
 |---|---|
 | Geräte abmelden | ✅ vorhanden |
 | Auskunft exportieren | ✅ vorhanden (Dezember 2026), wird protokolliert |
-| Austrittsdatum pro Person | ⏳ vor dem Pilot bauen |
-| Nächtlicher Lösch-Job nach Fristen | ⏳ vor dem Pilot bauen; die Tabellen sind dafür vorbereitet (`on delete cascade` für Geräte, Nachrichten, Erinnerungen, Einnahmen) |
+| Austrittsdatum pro Person | ✅ vorhanden (Cockpit → Verwaltung, nur MPA), wird protokolliert |
+| Nächtlicher Lösch-Job nach Fristen | ✅ gebaut und getestet, aber **ausgeschaltet**. Erst wenn die Praxis die Fristen bestätigt hat: `RETENTION_PURGE=true` setzen (siehe [BETRIEB](../BETRIEB.md)). Läuft zwischen 2 und 4 Uhr. |
+| Warnstufen-Ereignisse einer Person | werden mit der Person gelöscht. Weicht von der Tabelle oben ab («wie Protokoll»): Sie hängen an der Bestellung und enthalten eine Begründung. Der Protokoll-Eintrag bleibt. **Bitte mit der Datenschutzberatung bestätigen.** |
 | Protokoll nach 10 Jahren | ⏳ später; braucht eine bewusste Ausnahme vom Lösch-Schutz der Datenbank |

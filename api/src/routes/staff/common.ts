@@ -94,7 +94,7 @@ export async function gaps(u: StaffUser) {
             (select g.outcome from gap_call g where g.patient_id = p.id order by g.at desc limit 1) last_outcome,
             exists (select 1 from rx_order o where o.patient_id = p.id and o.status in ('GESENDET','KONTROLLE') and o.flags ? 'NOTFALL') emergency
        from patient p join medication m on m.patient_id = p.id join site s on s.id = p.site_id join staff_user d on d.id = p.doctor_id
-      where ${inScope(1)} and (not exists (select 1 from rx_order o where o.patient_id = p.id
+      where p.left_at is null and ${inScope(1)} and (not exists (select 1 from rx_order o where o.patient_id = p.id
             and o.status in ('GESENDET','KONTROLLE','FREIGEGEBEN','GEDRUCKT','UNTERSCHRIEBEN','VERSENDET','EINGETROFFEN'))
          or exists (select 1 from rx_order o where o.patient_id = p.id and o.status in ('GESENDET','KONTROLLE') and o.flags ? 'NOTFALL'))`, scopeParams(u));
   // Notfall-Knopf zuerst (Rückruf am gleichen Tag), dann nach Vorrat.

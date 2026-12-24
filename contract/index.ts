@@ -21,6 +21,7 @@ export const PatientHome = z.strictObject({
   supplyCheck: z.strictObject({ due: z.boolean(), tablets: z.number() }),
   remindAtDays: z.number(), pharmacy: z.string(), doctor: z.string(), streakDays: z.number(),
   care: z.strictObject({ totalDays: z.number(), since: iso, newSection: z.boolean() }),
+  refill: nullable(z.strictObject({ left: z.number(), due: z.boolean(), validUntil: iso })),
   emergencyAvailable: z.boolean(),
   intake: z.strictObject({
     enabled: z.boolean(), time1: z.string(), time2: nullable(z.string()), secondPossible: z.boolean(), pauseToday: z.boolean(),
@@ -38,6 +39,12 @@ export const PatientHome = z.strictObject({
   anchors: z.strictObject({ wake: z.string(), home: z.string() }),
   messages: z.number(), unreadMessages: z.number(), reminder: nullable(iso),
 });
+
+export const PatientHistory = z.strictObject({
+  days: z.array(z.strictObject({ day: z.string(), state: z.enum(['taken', 'skipped', 'pause', 'none']) })),
+  orders: z.array(z.strictObject({ id: z.string(), no: z.string(), status: z.string(), months: z.number(), createdAt: iso, pickedUpAt: nullable(iso), checkin: z.record(z.string(), z.string()) })),
+});
+export const PharmacyChoice = z.strictObject({ id: z.string(), name: z.string(), city: z.string(), current: z.boolean() });
 
 // ---------------- Cockpit ----------------
 
@@ -91,11 +98,13 @@ export const BtmRow = z.strictObject({
 
 export const PatientRow = z.strictObject({
   id: z.string(), ref: z.string(), name: z.string(), birthYear: z.number(), site: z.string(), pharmacy: z.string(), doctor: z.string(),
-  medication: nullable(z.string()), devices: z.number(), activatedAt: nullable(iso), codePending: z.boolean(),
+  medication: nullable(z.string()), devices: z.number(), activatedAt: nullable(iso), codePending: z.boolean(), leftAt: nullable(iso),
 });
 
 export type Timeline = z.infer<typeof Timeline>;
 export type PatientHome = z.infer<typeof PatientHome>;
+export type PatientHistory = z.infer<typeof PatientHistory>;
+export type PharmacyChoice = z.infer<typeof PharmacyChoice>;
 export type Lane = z.infer<typeof Lane>;
 export type Warning = z.infer<typeof Warning>;
 export type OpenOrder = z.infer<typeof OpenOrder>;

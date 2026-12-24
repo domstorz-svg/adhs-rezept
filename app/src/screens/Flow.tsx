@@ -4,9 +4,10 @@ import { Pressable, Text, View } from 'react-native';
 import { clearDraft, queue, saveDraft } from '../outbox';
 import { api, ApiError, type Home } from '../api';
 import { C, F } from '../theme';
+import { Icon } from '../Icon';
 import { Check, Cta, Dots, T, Tile } from '../ui';
-import { Q } from './shared';
-import { m } from './Profil';
+import { Back, Q, cap, scrollTop } from './shared';
+import { m } from './styles';
 
 export function Flow({ home, initial, startStep, onCancel, onSent, toast }: { home: Home; initial?: Record<string, string>; startStep?: number; onCancel: () => void; onSent: () => void; toast: (t: string) => void }) {
   // «Etwas ändern» beim Autopiloten: Antworten vorbelegt, direkt die Zusammenfassung (jede Zeile antippbar).
@@ -28,6 +29,7 @@ export function Flow({ home, initial, startStep, onCancel, onSent, toast }: { ho
   };
   // G13: halbe Bestellung bleibt 48 h gespeichert, die App öffnet genau dort.
   useEffect(() => { if (Object.keys(draft).length) void saveDraft(step, draft); }, [step, draft]);
+  useEffect(scrollTop, [step]);
   const send = async () => {
     setBusy(true);
     const body = { Wirkung: draft.Wirkung, Nebenwirkungen: draft.Nebenwirkungen, Schlaf: draft.Schlaf, months: draft.Menge === '3 Monate' ? 3 : 1 };
@@ -47,7 +49,7 @@ export function Flow({ home, initial, startStep, onCancel, onSent, toast }: { ho
   return (
     <View style={{ gap: 16 }}>
       <View style={m.fhead}>
-        <Pressable accessibilityRole="button" accessibilityLabel={step ? 'Zurück' : 'Abbrechen'} style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => { if (editing.current) { editing.current = false; setStep(Q.length); } else if (step === 0) { void clearDraft(); onCancel(); } else setStep(step - 1); }}><Text style={m.back}>‹ {step ? 'Zurück' : 'Abbrechen'}</Text></Pressable>
+        <Back label={step ? 'Zurück' : 'Abbrechen'} onPress={() => { if (editing.current) { editing.current = false; setStep(Q.length); } else if (step === 0) { void clearDraft(); onCancel(); } else setStep(step - 1); }} />
         <View style={{ alignItems: 'flex-end', gap: 6 }}>
           <Dots a="see" total={Q.length + 1} at={step} />
           <Text style={m.stepTxt}>{step < Q.length ? `Frage ${step + 1} von ${Q.length}` : 'Fast fertig'}</Text>
@@ -57,7 +59,7 @@ export function Flow({ home, initial, startStep, onCancel, onSent, toast }: { ho
         <>
           <Text accessibilityRole="header" style={m.q}>{Q[step].t[0]}<Text style={m.qAccent}>{Q[step].t[1]}</Text>{Q[step].t[2]}</Text>
           <View style={{ gap: 10 }}>
-            {Q[step].o.map(([v, sub]) => <Tile key={v} label={v} sub={sub || undefined} selected={draft[Q[step].k] === v} onPress={() => pick(Q[step].k, v)} />)}
+            {Q[step].o.map(([v, sub]) => <Tile key={v} label={cap(v)} sub={sub || undefined} selected={draft[Q[step].k] === v} onPress={() => pick(Q[step].k, v)} />)}
           </View>
         </>
       ) : (
@@ -65,7 +67,7 @@ export function Flow({ home, initial, startStep, onCancel, onSent, toast }: { ho
           <Text accessibilityRole="header" style={m.q}>Alles <Text style={m.qAccent}>richtig?</Text></Text>
           <View style={m.sum}>
             <Row k="Medikament" v={`${home.medication.name}, ${home.medication.dose}`} />
-            {Q.map((q, i) => <Row key={q.k} k={q.k} v={draft[q.k]} onEdit={() => { editing.current = true; setStep(i); }} />)}
+            {Q.map((q, i) => <Row key={q.k} k={q.k} v={cap(draft[q.k])} onEdit={() => { editing.current = true; setStep(i); }} />)}
             <Row k="Apotheke" v={home.pharmacy} last />
           </View>
           <T style={m.hint}>Antippen, um eine Antwort zu ändern.</T>
@@ -77,8 +79,8 @@ export function Flow({ home, initial, startStep, onCancel, onSent, toast }: { ho
 }
 
 export function Row({ k, v, last, onEdit }: { k: string; v: string; last?: boolean; onEdit?: () => void }) {
-  const inner = <><T style={{ color: C.sec, fontSize: 17 }}>{k}</T><T style={{ ...F.textMed, fontSize: 17, flexShrink: 1, textAlign: 'right' }}>{v}{onEdit ? '  ›' : ''}</T></>;
-  if (onEdit) return <Pressable accessibilityRole="button" accessibilityLabel={`${k}: ${v}. Ändern`} onPress={onEdit} style={[m.row, { minHeight: 48, alignItems: 'center' }, last && { borderBottomWidth: 0 }]}>{inner}</Pressable>;
+  const inner = <><T style={{ color: C.sec, fontSize: 17 }}>{k}</T><T style={{ ...F.textMed, fontSize: 17, flexShrink: 1, textAlign: 'right', marginLeft: 'auto' }}>{v}</T>{onEdit && <Icon name="winkel" color={C.sec} size={16} width={2.2} />}</>;
+  if (onEdit) return <Pressable accessibilityRole="button" accessibilityLabel={`${k}: ${v}. Ändern`} onPress={onEdit} style={[m.row, { minHeight: 48, alignItems: 'center', gap: 8 }, last && { borderBottomWidth: 0 }]}>{inner}</Pressable>;
   return <View style={[m.row, last && { borderBottomWidth: 0 }]}>{inner}</View>;
 }
 

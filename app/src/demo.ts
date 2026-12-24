@@ -1,11 +1,11 @@
 // Offline-Demo (EXPO_PUBLIC_DEMO=1): Die Web-Vorschau läuft ohne Server. Diese Datei spielt die Patienten-API
 // im Browser nach, mit erfundenen Beispieldaten (Luca M.). Stand liegt im localStorage; «Gerät vergessen» setzt zurück.
 // Die Praxis wird simuliert: Eine gesendete Bestellung rückt alle ~20 Sekunden eine Stufe weiter.
-import type { PatientHome, Timeline } from '../../contract';
+import type { PatientHistory, PatientHome, Timeline } from '../../contract';
 
 const DAY = 86_400_000;
 const STEP_MS = 20_000;
-const KEY = 'demo_state';
+const KEY = 'demo_state_v2';
 const STAGES = [
   { key: 'GESENDET', label: 'Gesendet' },
   { key: 'FREIGEGEBEN', label: 'Ärztin' },
@@ -15,11 +15,13 @@ const STAGES = [
 const STAGE_OF: Record<string, number> = { GESENDET: 0, FREIGEGEBEN: 1, VERSENDET: 2, EINGETROFFEN: 3 };
 const OPEN = ['VORBEREITET', 'GESENDET', 'KONTROLLE', 'FREIGEGEBEN', 'VERSENDET', 'EINGETROFFEN'];
 const PER_DAY = 1;
+const REFILL_DAYS = 92; // wie auf dem Server: so lange gelten offene Bezüge
+const PHARMACIES = [['p1', 'Apotheke am See', 'Musterstadt'], ['p2', 'Bahnhof Apotheke', 'Musterstadt'], ['p3', 'Dorf-Apotheke', 'Beispielwil']] as const;
 
 type Order = {
   id: string; no: string; status: string; months: number; createdAt: string; updatedAt: string;
   events: { state: string; at: string }[]; emergency: boolean; autopilot: boolean;
-  checkin: Record<string, string> | null;
+  checkin: Record<string, string> | null; refillsLeft?: number; pickedUpAt?: string | null;
 };
 type Msg = { id: string; fromPatient: boolean; body: string; at: string; read: boolean };
 type St = {
@@ -30,14 +32,15 @@ type St = {
   intake: { enabled: boolean; time1: string; time2: string | null; day: string; log: Record<number, 'taken' | 'skipped'> };
   orders: Order[]; nextNo: number; lastCheckin: Record<string, string>;
   messages: Msg[]; slots: { id: string; at: string; minutes: number; kind: string; mine: boolean }[];
-  reminder: string | null;
+  reminder: string | null; pharmacy: string; history: Record<string, 'taken' | 'skipped'>;
 };
 
 class DemoError extends Error { constructor(public status: number, message: string, public code?: string) { super(message); } }
 
 const iso = (t: number) => new Date(t).toISOString();
 const uid = () => crypto.randomUUID().slice(0, 8);
-const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' });
+const dayKey = (t: number) => new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' });
+const today = () => dayKey(Date.now());
 
 function fresh(): St {
   const now = Date.now();
@@ -49,7 +52,7 @@ function fresh(): St {
     anchors: { wake: '07:30', home: '18:00' },
     intake: { enabled: true, time1: '07:30', time2: null, day: today(), log: {} },
     orders: [{
-      id: uid(), no: 'B-1041', status: 'ABGEGEBEN', months: 3, createdAt: iso(now - 83 * DAY), updatedAt: iso(now - 80 * DAY),
+      id: uid(), no: 'B-1041', status: 'ABGEGEBEN', months: 1, createdAt: iso(now - 24 * DAY), updatedAt: iso(now - 21 * DAY), pickedUpAt: iso(now - 21 * DAY),
       events: [], emergency: false, autopilot: false, checkin: { Wirkung: 'gut', Nebenwirkungen: 'keine', Schlaf: 'gut' },
     }],
     nextNo: 1042, lastCheckin: { Wirkung: 'gut', Nebenwirkungen: 'keine', Schlaf: 'gut' },
@@ -64,7 +67,9 @@ function fresh(): St {
       { id: uid(), at: at(7, 8, 30), minutes: 20, kind: 'VIDEO', mine: false },
       { id: uid(), at: at(9, 16), minutes: 20, kind: 'VIDEO', mine: false },
     ],
-    reminder: null,
+    reminder: null, pharmacy: 'p1',
+    // Vier Wochen Beispiel-Verlauf mit ein paar leeren Tagen.
+    history: Object.fromEntries(Array.from({ length: 27 }, (_, i) => i + 1).filter((i) => ![4, 11, 12, 19].includes(i)).map((i) => [dayKey(now - i * DAY), i === 8 ? 'skipped' as const : 'taken' as const])),
   };
 }
 
@@ -95,6 +100,12 @@ function move(o: Order, to: string) {
 }
 function praxisMsg(body: string) { st.messages.push({ id: uid(), fromPatient: false, body, at: iso(Date.now()), read: false }); }
 
+/** Offener Monat eines 3-Monats-Rezepts. */
+function refill() {
+  if (st.orders.some((o) => OPEN.includes(o.status) && o.status !== 'VORBEREITET')) return null;
+  return st.orders.find((o) => o.status === 'ABGEGEBEN' && !!o.refillsLeft && Date.now() - new Date(o.updatedAt).getTime() < REFILL_DAYS * DAY) ?? null;
+}
+
 /** Simulierte Praxis: Freigabe, Versand, Eintreffen in Schritten. */
 function tick() {
   const o = openOrder();
@@ -104,10 +115,24 @@ function tick() {
     if (next === 'FREIGEGEBEN') praxisMsg('Ihre Bestellung ist freigegeben. Das Rezept geht heute noch an die Apotheke.');
   }
   // Autopilot: unter der Schwelle liegt die Bestellung vorbereitet bereit.
-  if (st.autopilot.on && !openOrder() && supplyDays() <= st.autopilot.days) {
-    newOrder('VORBEREITET', 3, null, { autopilot: true });
+  const paused = latest()?.status === 'ZURUECKGEZOGEN' && Date.now() - new Date(latest()!.updatedAt).getTime() < 3 * DAY;
+  if (st.autopilot.on && !openOrder() && !refill() && !paused && supplyDays() <= st.autopilot.days) {
+    newOrder('VORBEREITET', 1, null, { autopilot: true });
   }
-  if (st.intake.day !== today()) st.intake = { ...st.intake, day: today(), log: {} };
+  if (st.intake.day !== today()) { if (st.intake.log[1]) st.history[st.intake.day] = st.intake.log[1]; st.intake = { ...st.intake, day: today(), log: {} }; }
+}
+
+/** Bezug buchen. War der Vorrat leer, zählt «gut versorgt» in der Demo einfach weiter. */
+function dispense(months: number) { st.onHand = tabletsLeft() + months * 30 * PER_DAY; st.countedAt = Date.now(); }
+
+function history(): PatientHistory {
+  return {
+    days: Array.from({ length: 28 }, (_, i) => {
+      const day = dayKey(Date.now() - (27 - i) * DAY);
+      return { day, state: (day === today() ? st.intake.log[1] : st.history[day]) ?? 'none' };
+    }),
+    orders: [...st.orders].reverse().filter((o) => o.status !== 'VORBEREITET').slice(0, 6).map((o) => ({ id: o.id, no: o.no, status: o.status, months: o.months, createdAt: o.createdAt, pickedUpAt: o.pickedUpAt ?? null, checkin: o.checkin ?? {} })),
+  };
 }
 
 function timeline(o: Order): Timeline | null {
@@ -131,13 +156,15 @@ function home(): PatientHome {
   const appt = st.slots.find((s) => s.mine);
   const care = Math.floor((Date.now() - st.okSince) / DAY);
   const pause = false;
+  const rf = refill();
   return {
     firstName: 'Luca',
     medication: { name: 'Methylphenidat ret. 36 mg', dose: '1-0-0', tabletsPerDay: PER_DAY, tabletsLeft: tabletsLeft(), pauseWeekdays: [] },
     supplyDays: days, supplyUntil: iso(Date.now() + days * DAY), supplyUncertainDays: 0,
     supplyCheck: { due: false, tablets: tabletsLeft() },
-    remindAtDays: 10, pharmacy: 'Apotheke am See', doctor: 'Dr. med. A. Keller', streakDays: care,
+    remindAtDays: 10, pharmacy: PHARMACIES.find((p) => p[0] === st.pharmacy)![1], doctor: 'Dr. med. A. Keller', streakDays: care,
     care: { totalDays: care, since: iso(st.okSince), newSection: false },
+    refill: rf ? { left: rf.refillsLeft!, due: days <= 10, validUntil: iso(new Date(rf.updatedAt).getTime() + REFILL_DAYS * DAY) } : null,
     emergencyAvailable: days < 4,
     intake: {
       enabled: st.intake.enabled, time1: st.intake.time1, time2: st.intake.time2, secondPossible: false, pauseToday: pause,
@@ -224,8 +251,39 @@ function route(method: string, path: string, b: Body): unknown {
   if (P('/orders/current/pickup')) {
     const o = openOrder();
     if (o?.status !== 'EINGETROFFEN') throw new DemoError(409, 'Nichts zum Abholen');
+    const got = Math.min(b.months ?? 1, o.months);
     move(o, 'ABGEGEBEN');
-    st.onHand = tabletsLeft() + o.months * 30 * PER_DAY; st.countedAt = Date.now();
+    st.orders.forEach((x) => { x.refillsLeft = 0; });
+    o.refillsLeft = o.months - got; o.pickedUpAt = o.updatedAt;
+    dispense(got);
+    return { ok: true, refillsLeft: o.refillsLeft };
+  }
+  if (P('/refill')) {
+    const o = refill();
+    if (!o) throw new DemoError(409, 'Kein offener Bezug', 'NO_REFILL');
+    o.refillsLeft!--; dispense(1);
+    return { ok: true, left: o.refillsLeft };
+  }
+  if (G('/pharmacies')) return PHARMACIES.map(([id, name, city]) => ({ id, name, city, current: id === st.pharmacy }));
+  if (P('/pharmacy')) {
+    const o = openOrder();
+    if ((o && ['FREIGEGEBEN', 'VERSENDET', 'EINGETROFFEN'].includes(o.status)) || refill()) throw new DemoError(409, 'Dein Rezept ist schon für die bisherige Apotheke bestimmt. Schreib der Praxis, wenn es dringend ist.', 'RX_BOUND');
+    st.pharmacy = b.pharmacyId;
+    return { ok: true };
+  }
+  if (G('/history')) return history();
+  // Nur in der Demo: Zeit überspringen, damit man Vorrat und Erinnerungen erleben kann.
+  if (P('/demo/skip')) {
+    st.countedAt -= b.days * DAY; st.okSince -= b.days * DAY;
+    const back = (t: string) => iso(new Date(t).getTime() - b.days * DAY);
+    for (const o of st.orders) {
+      o.createdAt = back(o.createdAt); o.updatedAt = back(o.updatedAt); if (o.pickedUpAt) o.pickedUpAt = back(o.pickedUpAt);
+      for (const e of o.events) e.at = back(e.at);
+    }
+    const log: St['history'] = {};
+    for (const [d, s] of Object.entries({ ...st.history, ...(st.intake.log[1] ? { [today()]: st.intake.log[1] } : {}) })) log[dayKey(new Date(`${d}T12:00:00Z`).getTime() - b.days * DAY)] = s;
+    for (let i = 1; i < b.days; i++) log[dayKey(Date.now() - i * DAY)] = 'taken';
+    st.history = log; st.intake.log = {}; st.reminder = null;
     return { ok: true };
   }
   if (P('/orders/current/withdraw')) {
@@ -261,6 +319,12 @@ function route(method: string, path: string, b: Body): unknown {
     st.slots.forEach((x) => { x.mine = false; });
     s.mine = true;
     return { ok: true, orderReturned: false };
+  }
+  if (P('/slots/cancel')) {
+    const s = st.slots.find((x) => x.mine);
+    if (!s) throw new DemoError(409, 'Kein Termin gebucht', 'NO_APPOINTMENT');
+    s.mine = false;
+    return { ok: true, orderWaiting: false };
   }
   if (G('/messages')) {
     const rows = [...st.messages].reverse().map((m) => ({ id: m.id, fromPatient: m.fromPatient, body: m.body, at: m.at }));

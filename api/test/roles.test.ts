@@ -80,7 +80,10 @@ const MATRIX: Record<string, R[]> = {
   'POST /api/staff/patients': ['MPA'],
   'POST /api/staff/patients/:id/activation-code': ['MPA'],
   'POST /api/staff/patients/:id/revoke-devices': ['MPA', 'ADMIN'],
+  'POST /api/staff/patients/:id/leave': ['MPA'],
+  'POST /api/staff/patients/:id/rejoin': ['MPA'],
   'GET /api/staff/users': ['ADMIN'],
+  'POST /api/staff/users/:id/sites': ['ADMIN'],
   'POST /api/staff/users/:id/reset-mfa': ['ADMIN'],
 };
 // Öffentlich bzw. vor/ohne 2FA erreichbar; eigene Prüfungen in security.test.ts.
