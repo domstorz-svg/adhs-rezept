@@ -17,6 +17,8 @@ export const config = {
   // Fail-safe: in Produktion nur mit ausdrücklichem DEMO_MODE=true (Demo-Endpunkte zeigen 2FA-Codes!).
   demoMode: resolveDemoMode(process.env),
   secureCookies: process.env.SECURE_COOKIES === 'true',
+  // Endgültiges Löschen nach Löschkonzept: erst einschalten, wenn die Praxis die Fristen bestätigt hat.
+  retentionPurge: process.env.RETENTION_PURGE === 'true',
   staffIdleMinutes: 15,
   staffMaxHours: 12,
   patientIdleMinutes: 30,

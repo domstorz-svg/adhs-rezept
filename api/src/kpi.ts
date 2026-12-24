@@ -30,15 +30,16 @@ export function pdc(fills: Fill[], from: number, to: number): { covered: number;
 }
 const dayStart = (t: number) => Math.floor(t / DAY) * DAY;
 
-/** Bezüge aus abgeschlossenen Bestellungen: Monatsmenge plus Restvorrat beim Abholen (Näherung aus dem Vorrat bei der Bestellung). */
+/** Bezüge (auch Teilbezüge): erhaltene Monate, beim ersten plus Restvorrat beim Abholen (Näherung aus dem Vorrat bei der Bestellung). */
 async function fillsByPatient(): Promise<Map<string, Fill[]>> {
-  const rows = await q<{ patient_id: string; picked_up_at: string; created_at: string; approved_months: number; supply_days_at_order: number }>(
-    `select patient_id, picked_up_at, created_at, approved_months, supply_days_at_order from rx_order where status = 'ABGEGEBEN' and picked_up_at is not null`);
+  const rows = await q<{ patient_id: string; at: string; created_at: string; months: number; supply_days_at_order: number; first: boolean }>(
+    `select d.patient_id, d.at, d.months, o.created_at, o.supply_days_at_order, row_number() over (partition by d.order_id order by d.at) = 1 as first
+       from dispense d join rx_order o on o.id = d.order_id`);
   const by = new Map<string, Fill[]>();
   for (const r of rows) {
-    const picked = new Date(r.picked_up_at).getTime();
-    const carry = Math.max(0, r.supply_days_at_order - Math.round((picked - new Date(r.created_at).getTime()) / DAY));
-    by.set(r.patient_id, [...(by.get(r.patient_id) ?? []), { at: picked, days: r.approved_months * 30 + carry }]);
+    const picked = new Date(r.at).getTime();
+    const carry = !r.first ? 0 : Math.max(0, r.supply_days_at_order - Math.round((picked - new Date(r.created_at).getTime()) / DAY));
+    by.set(r.patient_id, [...(by.get(r.patient_id) ?? []), { at: picked, days: r.months * 30 + carry }]);
   }
   return by;
 }

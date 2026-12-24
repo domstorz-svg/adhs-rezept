@@ -20,6 +20,7 @@ x-app: &app
     # Nur dem eigenen Proxy vertrauen (feste Adresse im Netz «edge»).
     TRUST_PROXY: 172.30.0.10
     PUSH_PROVIDER: ${PUSH_PROVIDER:-log}
+    RETENTION_PURGE: ${RETENTION_PURGE:-false}
     EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
     LOG_LEVEL: info
   secrets: [data_keys]

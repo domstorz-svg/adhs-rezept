@@ -1,5 +1,5 @@
 // Fokus-Strasse («Nie wieder leer», Kapitel 05): Sortierung nach Risiko, deterministisch und für die Ärztin einsehbar.
-// Notfall > Auffälligkeit > Routine; innerhalb der Spur nach Restvorrat. Jede Einordnung nennt ihre Gründe
+// Notfall > Bitte ansehen > Routine; innerhalb der Spur nach Restvorrat. Jede Einordnung nennt ihre Gründe
 // («Warum steht das oben?»). Prüft Organisation, nie Therapie: keine Dosis- oder Diagnosevorschläge.
 import { CHECKIN_OK } from './domain.js';
 
@@ -8,6 +8,8 @@ export const LANE_ORDER: Record<Lane, number> = { NOTFALL: 0, AUFFAELLIG: 1, ROU
 export const EMERGENCY_DAYS = 3;
 
 export type TriageInput = {
+  /** Noch nicht bezogene Monate des letzten Rezepts. */
+  openRefills?: number;
   supplyDays: number;
   flags: string[];
   months: number;
@@ -39,6 +41,7 @@ export function triage(i: TriageInput): { lane: Lane; why: string[] } {
   for (const [k, v] of persisting) notable.push(`Check-in ${k}: «${v}» wie beim letzten Mal`);
   if (i.controlDue) notable.push('Kontrolle fällig (über 6 Monate)');
   if (i.months === 3) notable.push('3 Monate gewünscht (Begründung nötig)');
+  if (i.openRefills) notable.push('Vom letzten Rezept sind noch Monate offen');
   if (!i.previous) notable.push('Erste Bestellung über die App');
   else if (i.previous.medication !== i.medication || i.previous.dose !== i.dose) notable.push('Medikament oder Dosis anders als beim letzten Rezept');
   if (notable.length) return { lane: 'AUFFAELLIG', why: notable };

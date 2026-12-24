@@ -22,9 +22,12 @@ export function Luecke({ ctx }: { ctx: Ctx }) {
             <div><h3>{g.name}</h3><span className="rmeta">{g.ref} · {g.site} · {g.doctor} · {g.app ? 'nutzt die App' : 'ohne App'}</span></div>
             <div className="urg"><span className={`days ${g.supplyDays <= 1 ? 'crit' : 'warn'}`}>{g.supplyDays}</span><small>Tage Vorrat<br />bis {fmtShort(g.until)}</small></div>
           </div>
+          {g.openRefills > 0 && <p style={{ margin: 0 }}><b>Nur abholen:</b> Vom Rezept {g.openRefills === 1 ? 'ist noch 1 Monat' : `sind noch ${g.openRefills} Monate`} offen.</p>}
           <details>
             <summary>Anruf-Skript</summary>
-            <p className="hint">«Grüezi, hier ist die Praxis. Laut unserer Übersicht reicht Ihr Medikament nur noch bis {fmtShort(g.until)}. Sollen wir die Nachbestellung jetzt für Sie aufnehmen? Ich gebe es gleich an {g.doctor} weiter.» Bei Bedarf: Abholung in der Praxis besprechen.</p>
+            {g.openRefills > 0
+              ? <p className="hint">«Grüezi, hier ist die Praxis. Laut unserer Übersicht reicht Ihr Medikament nur noch bis {fmtShort(g.until)}. Ihr Rezept liegt noch in der Apotheke, Sie können den nächsten Monat einfach dort abholen. Klappt das heute oder morgen?»</p>
+              : <p className="hint">«Grüezi, hier ist die Praxis. Laut unserer Übersicht reicht Ihr Medikament nur noch bis {fmtShort(g.until)}. Sollen wir die Nachbestellung jetzt für Sie aufnehmen? Ich gebe es gleich an {g.doctor} weiter.» Bei Bedarf: Abholung in der Praxis besprechen.</p>}
           </details>
           {g.lastCall && <p className="rmeta" style={{ margin: 0 }}>Letzter Anruf: {fmtDT(g.lastCall)}, {OUTCOME[g.lastOutcome ?? ''] ?? ''}</p>}
           <div className="inline">

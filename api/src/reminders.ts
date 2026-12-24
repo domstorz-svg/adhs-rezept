@@ -144,7 +144,7 @@ export async function sendDue(now: Date = new Date(), provider: PushProvider = p
 
 /** Plant für alle aktivierten Personen (Job). */
 export async function planAll(now: Date = new Date()) {
-  const ids = await q<{ id: string }>(`select id from patient where activated_at is not null`);
+  const ids = await q<{ id: string }>(`select id from patient where activated_at is not null and left_at is null`);
   let n = 0;
   for (const { id } of ids) n += await tx((c) => planFor(c, id, now));
   return n;

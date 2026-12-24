@@ -1,4 +1,8 @@
 import { Platform } from 'react-native';
+import { demoApi } from './demo';
+
+// Offline-Demo ohne Server (EXPO_PUBLIC_DEMO=1), z. B. für eine reine Web-Vorschau.
+export const DEMO = process.env.EXPO_PUBLIC_DEMO === '1';
 
 // Native App: Adresse der API aus EXPO_PUBLIC_API_URL. Web-Vorschau: gleiche Herkunft.
 const BASE = process.env.EXPO_PUBLIC_API_URL ?? (Platform.OS === 'web' ? '' : 'http://localhost:8080');
@@ -14,6 +18,13 @@ export const setOnLocked = (fn: () => void) => { onLocked = fn; };
 
 /** background: automatische Abfrage (Polling), verlängert die Sitzung nicht. */
 export async function api<T = any>(path: string, body?: unknown, auth = true, background = false): Promise<T> {
+  if (DEMO) {
+    try { return (await demoApi(path, body)) as T; } catch (e) {
+      const d = e as { status: number; message: string; code?: string };
+      if (d.status === 401 && auth) { token = null; onLocked(); }
+      throw new ApiError(d.status, d.message, d.code);
+    }
+  }
   let res: Response;
   try {
     res = await fetch(`${BASE}/api/patient${path}`, {
@@ -33,7 +44,7 @@ export async function api<T = any>(path: string, body?: unknown, auth = true, ba
 }
 
 // Antwort-Formen aus dem gemeinsamen Vertrag (nur Typen, kein Code im Bundle).
-export type { PatientHome as Home, Timeline } from '../../contract';
+export type { PatientHome as Home, PatientHistory, PharmacyChoice, Timeline } from '../../contract';
 
 const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 const pad = (n: number) => String(n).padStart(2, '0');

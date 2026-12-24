@@ -111,7 +111,7 @@ export async function recordIntake(c: Q, patientId: string, dose: 1 | 2, taken: 
 
 /** Für den Job: alle aktivierten Personen mit Erinnerung. */
 export async function planIntakeAll(now = new Date()) {
-  const ids = await q<{ id: string }>(`select id from patient where intake_enabled and activated_at is not null`);
+  const ids = await q<{ id: string }>(`select id from patient where intake_enabled and activated_at is not null and left_at is null`);
   let n = 0;
   for (const { id } of ids) n += await tx((c) => planIntake(c, id, now));
   return n;

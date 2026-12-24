@@ -10,9 +10,10 @@ import r6 from './achtung-kontrolle-faellig.js';
 import r7 from './info-autopilot.js';
 import r8 from './info-checkin-auffaellig.js';
 import r9 from './info-termin-gebucht.js';
+import r10 from './achtung-offene-bezuege.js';
 
 export type { Level, Rule, RuleContext };
-export const RULES: readonly Rule[] = [r1, r2, r3, r4, r5, r6, r7, r8, r9];
+export const RULES: readonly Rule[] = [r1, r2, r10, r3, r4, r5, r6, r7, r8, r9];
 const LEVEL_ORDER: Record<Level, number> = { STOPP: 0, ACHTUNG: 1, INFO: 2 };
 
 /** Version des Regelwerks: ändert sich, sobald eine Regel dazukommt, wegfällt oder ihre Version wechselt. Steht im Protokoll. */

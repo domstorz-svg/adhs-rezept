@@ -9,7 +9,7 @@ import { seed, DEMO_PASSWORD } from '../src/seed.js';
 import { pool, one, q } from '../src/db.js';
 import { totpAt } from '../src/crypto.js';
 
-const ctx = { months: 1, flags: [] as string[], supplyDays: 9, daysSinceControl: 60, otherOpenOrders: 0, autopilot: false, checkinFlags: [] as string[] };
+const ctx = { months: 1, flags: [] as string[], supplyDays: 9, daysSinceControl: 60, otherOpenOrders: 0, openRefills: 0, autopilot: false, checkinFlags: [] as string[] };
 
 describe('Regeltabelle', () => {
   test('eine Regel pro Datei, jede mit eindeutiger ID, Version, Stufe und Handlung', () => {
@@ -34,6 +34,7 @@ describe('Regeltabelle', () => {
 
   test('keine Warnung ohne Anlass (Routine bleibt still)', () => {
     assert.deepEqual(evaluate(ctx), []);
+    assert.equal(evaluate({ ...ctx, openRefills: 2 })[0].detail, 'noch 2 Monate nicht bezogen');
     assert.equal(evaluate({ ...ctx, daysSinceControl: 200 })[0].id, 'kontrolle-faellig');
     assert.equal(evaluate({ ...ctx, daysSinceControl: null })[0].level, 'STOPP', 'keine Kontrolle erfasst');
   });

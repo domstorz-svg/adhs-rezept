@@ -68,6 +68,7 @@ const MATRIX: Record<string, R[]> = {
   'POST /api/staff/patients/:id/control-done': ['ARZT'],
   'GET /api/staff/messages': ['ARZT', 'MPA'],
   'GET /api/staff/messages/:patientId': ['ARZT', 'MPA'],
+  'GET /api/staff/patients/:id/export': ['ARZT', 'MPA'],
   'POST /api/staff/messages/:patientId': ['ARZT', 'MPA'],
   'GET /api/staff/btm': ['ARZT', 'LEITUNG'],
   'GET /api/staff/audit': ['ARZT', 'LEITUNG', 'ADMIN'],
@@ -79,7 +80,10 @@ const MATRIX: Record<string, R[]> = {
   'POST /api/staff/patients': ['MPA'],
   'POST /api/staff/patients/:id/activation-code': ['MPA'],
   'POST /api/staff/patients/:id/revoke-devices': ['MPA', 'ADMIN'],
+  'POST /api/staff/patients/:id/leave': ['MPA'],
+  'POST /api/staff/patients/:id/rejoin': ['MPA'],
   'GET /api/staff/users': ['ADMIN'],
+  'POST /api/staff/users/:id/sites': ['ADMIN'],
   'POST /api/staff/users/:id/reset-mfa': ['ADMIN'],
 };
 // Öffentlich bzw. vor/ohne 2FA erreichbar; eigene Prüfungen in security.test.ts.
@@ -191,6 +195,7 @@ describe('Standorte', () => {
     const a = await one(`select id from site where name = 'Standort A'`);
     assert.equal((await post('/api/staff/patients', w, { ...base, siteId: a.id })).statusCode, 403);
     assert.equal((await get(`/api/staff/messages/${await patientId('P-1002')}`, w)).statusCode, 404, 'Nina (A) nicht erreichbar');
+    assert.equal((await get(`/api/staff/patients/${await patientId('P-1002')}/export`, w)).statusCode, 404, 'Auskunft für Nina (A) nicht erreichbar');
   });
 
   test('Admin sieht beide Standorte der Springerin in der Kontenliste', async () => {

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { activationSlot, freshPatient, typePin } from './helpers';
+import { activationSlot, freshPatient, openPage, typePin } from './helpers';
 import { expectAccessible, expectTargets } from './a11y-helpers';
 
 // Barrierefreiheit der Patienten-App (Web-Vorschau): WCAG 2.2 AA (axe-core), Touch-Ziele ≥ 48 px (G11), Screenreader-Namen.
@@ -32,11 +32,13 @@ test.describe('Patienten-App: Barrierefreiheit', () => {
     // Screenreader: dekorative Zeichen sind versteckt, Gruppen haben Namen
     await expect(page.getByRole('img', { name: '5 Tage Vorrat' })).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Heute' })).toBeVisible();
+    await page.getByText('Später', { exact: true }).click();
+    await check(page, 'Später');
     await page.getByText('Nachbestellen', { exact: true }).click();
     await expect(page.getByText('Frage 1 von 4')).toBeVisible();
     await check(page, 'Frage');
     await expect(page.getByRole('button', { name: 'Abbrechen', exact: true })).toBeVisible();
-    for (const a of ['gut', 'keine', 'gut', '1 Monat']) { await page.getByText(a, { exact: true }).first().click(); await page.waitForTimeout(400); }
+    for (const a of ['Gut', 'Keine', 'Gut', '1 Monat']) { await page.getByText(a, { exact: true }).first().click(); await page.waitForTimeout(400); }
     await expect(page.getByText('Fast fertig')).toBeVisible();
     await check(page, 'Zusammenfassung');
     await page.getByText('Senden', { exact: true }).click();
@@ -50,5 +52,14 @@ test.describe('Patienten-App: Barrierefreiheit', () => {
       await page.waitForTimeout(300);
       await check(page, t);
     }
+    for (const t of ['Dein Verlauf', 'Tägliche Einnahme', 'Vorrat nachzählen', 'Autopilot', 'Apotheke', 'Erinnerungen', 'Geräte']) {
+      await openPage(page, t);
+      await check(page, t);
+    }
+    await page.getByRole('button', { name: 'Zurück' }).click();
+    await page.getByRole('button', { name: /^Reisen/ }).click();
+    await check(page, 'Reise: Ziel');
+    for (const a of [/^Schengen/, /^In 2 bis 4/, /^Bis 2 Wochen/]) await page.getByRole('button', { name: a }).click();
+    await check(page, 'Reise: Zusammenfassung');
   });
 });

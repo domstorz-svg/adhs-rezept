@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "backgroundColor": "#0c5638",
+    "backgroundColor": "#F7F6F1",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "ch.demo.rezeptbegleiter",

@@ -10,6 +10,7 @@ import { EARLY_ORDER_DAYS, orderNo } from './domain.js';
 import { HttpError } from './http.js';
 import { OPEN_STATES, logEvent, transition } from './orderState.js';
 import { supply } from './supply.js';
+import { openRefill } from './refill.js';
 
 const SYSTEM: Actor = { type: 'SYSTEM', label: 'Autopilot' };
 /** Nach Zurückziehen, Ablehnung oder Verfall wartet der Autopilot so lange, bevor er erneut vorbereitet. */
@@ -44,6 +45,7 @@ export async function prepareFor(c: Q, patientId: string): Promise<'prepared' | 
     return null;
   }
   if (!p.autopilot || !p.activated_at || !p.has_device || s.days > p.autopilot_days) return null;
+  if (await openRefill(c, patientId)) return null; // vom 3-Monats-Rezept ist noch ein Bezug offen: abholen statt bestellen
   const recent = await one(`select 1 from order_event e join rx_order o on o.id = e.order_id where o.patient_id = $1
     and e.to_state in ('ZURUECKGEZOGEN','ABGELEHNT','VERFALLEN') and e.at > now() - ($2 || ' hours')::interval limit 1`, [patientId, String(COOLDOWN_HOURS)], c);
   if (recent) return null;
@@ -61,7 +63,7 @@ export async function prepareFor(c: Q, patientId: string): Promise<'prepared' | 
 
 /** Alle Personen mit Autopilot prüfen (Job). Jede Person in eigener Transaktion. */
 export async function prepareAll() {
-  const ids = await q<{ id: string }>(`select id from patient where autopilot and activated_at is not null`);
+  const ids = await q<{ id: string }>(`select id from patient where autopilot and activated_at is not null and left_at is null`);
   let prepared = 0, expired = 0;
   for (const { id } of ids) {
     const r = await tx((c) => prepareFor(c, id));

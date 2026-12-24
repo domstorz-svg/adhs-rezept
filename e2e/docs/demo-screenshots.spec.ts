@@ -59,11 +59,11 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await app.getByText('Nachbestellen').click();
   await expect(app.getByText('Frage 1 von 4')).toBeVisible();
   await shot(app, 'app-05-frage1');
-  await app.getByText('gut', { exact: true }).click();
+  await app.getByText('Gut', { exact: true }).click();
   await expect(app.getByText('Frage 2 von 4')).toBeVisible();
-  await app.getByText('keine', { exact: true }).click();
+  await app.getByText('Keine', { exact: true }).click();
   await expect(app.getByText('Frage 3 von 4')).toBeVisible();
-  await app.getByText('gut', { exact: true }).click();
+  await app.getByText('Gut', { exact: true }).click();
   await expect(app.getByText('Frage 4 von 4')).toBeVisible();
   await app.getByText('1 Monat', { exact: true }).click();
   await expect(app.getByText('Fast fertig')).toBeVisible();
@@ -158,11 +158,23 @@ test('Demo-Rundgang mit Screenshots', async ({ browser, baseURL }) => {
   await app.getByRole('tab', { name: /Nachrichten/ }).click();
   await shot(app, 'app-12-nachrichten');
   await app.getByRole('tab', { name: /Ich/ }).click();
-  await expect(app.getByText('Angemeldete Geräte')).toBeVisible();
+  await expect(app.getByRole('button', { name: /^Reisen/ })).toBeVisible();
   await shot(app, 'app-13-ich', true);
   // Tägliche Einnahme einschalten und auf «Heute» notieren
+  await app.getByRole('button', { name: /^Tägliche Einnahme/ }).click();
   await app.getByText('Einschalten', { exact: true }).last().click();
   await expect(app.getByText(/Eine kurze Erinnerung, ohne Medikamentenname/)).toBeVisible();
+  await app.getByRole('button', { name: 'Zurück' }).click();
+  // Verlauf und Reise
+  await app.getByRole('button', { name: /^Dein Verlauf/ }).click();
+  await expect(app.getByText(/^Abgeholt am/)).toBeVisible();
+  await shot(app, 'app-15-verlauf');
+  await app.getByRole('button', { name: 'Zurück' }).click();
+  await app.getByRole('button', { name: /^Reisen/ }).click();
+  for (const a of [/^Schengen/, /^In 2 bis 4/, /^Bis 2 Wochen/]) await app.getByRole('button', { name: a }).click();
+  await expect(app.getByRole('button', { name: /^Bescheinigung anfragen/ })).toBeVisible();
+  await shot(app, 'app-16-reise');
+  for (let i = 0; i < 4; i++) await app.getByRole('button', { name: 'Zurück' }).click();
   await app.getByRole('tab', { name: /Heute/ }).click();
   await expect(app.getByText('Genommen', { exact: true })).toBeVisible();
   await shot(app, 'app-14-einnahme');

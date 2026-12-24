@@ -14,6 +14,13 @@ const ACTION: Record<string, string> = {
   'patient.created': 'Patient angelegt', 'patient.activation_code_issued': 'Aktivierungscode ausgestellt', 'patient.device_activated': 'App auf Gerät aktiviert',
   'patient.activation_failed': 'App-Aktivierung fehlgeschlagen', 'patient.pin_failed': 'App-PIN falsch', 'patient.device_locked': 'Gerät gesperrt (PIN)', 'patient.devices_revoked': 'Alle Geräte abgemeldet',
   'supply.corrected': 'Vorrat korrigiert', 'user.mfa_reset': '2FA zurückgesetzt', 'demo.seeded': 'Demo-Daten geladen',
+  'auth.mfa_replay': '2FA-Code schon verwendet', 'order.emergency': 'Notfall-Knopf gedrückt', 'order.prepared': 'Bestellung vorbereitet (Autopilot)', 'order.returned': 'Zurück zur Freigabe',
+  'order.withdrawn': 'Bestellung zurückgezogen', 'order.appointment_cancelled': 'Wartet wieder auf Kontrolle (Termin abgesagt)', 'appointment.cancelled': 'Termin abgesagt',
+  'rx.printed': 'Rezept gedruckt', 'rx.batch_printed': 'Rezepte im Stapel gedruckt', 'rx.signed': 'Rezept unterschrieben', 'rx.refill_picked_up': 'Nächsten Monat abgeholt',
+  'gap.called': 'Wegen drohender Lücke angerufen', 'gaps.viewed': 'Liste «Droht Lücke» angesehen', 'push.sent': 'Mitteilung gesendet', 'reminder.snoozed': 'Erinnerung verschoben',
+  'intake.taken': 'Einnahme notiert', 'intake.skipped': 'Einnahme ausgelassen', 'supply.confirmed': 'Vorrat bestätigt', 'settings.autopilot': 'Autopilot geändert', 'settings.intake': 'Einnahme-Erinnerung geändert',
+  'patient.exported': 'Auskunft exportiert', 'patient.left': 'Austritt eingetragen', 'patient.rejoined': 'Austritt zurückgenommen', 'patient.purged': 'Daten nach Frist gelöscht',
+  'patient.pharmacy_changed': 'Apotheke gewechselt', 'user.sites_changed': 'Standorte geändert',
 };
 
 export function Protokoll({ ctx }: { ctx: Ctx }) {

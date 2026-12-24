@@ -3,6 +3,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { api, ApiError } from './api';
 import { delItem, getBioPin, getItem, setBioPin, setItem } from './storage';
+import { Icon } from './Icon';
 import { AREAS, C, F, S } from './theme';
 import { Big, Cta, Dots, Field, PinPad, Sign, T } from './ui';
 
@@ -61,14 +62,14 @@ export function Activate({ onDone }: { onDone: (token: string) => void }) {
     <View style={o.wrap}>
       {step > 0 && (
         <View style={o.head}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Zurück" style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => { setErr(null); setStep(step - 1); setPin(''); setPin2(''); }}><Text style={o.back}>‹ Zurück</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Zurück" style={o.backBtn} onPress={() => { setErr(null); setStep(step - 1); setPin(''); setPin2(''); }}><Icon name="zurueck" color={C.wald} size={20} width={2.2} /><Text style={o.back}>Zurück</Text></Pressable>
           <Dots total={4} at={step - 1} />
         </View>
       )}
       {step === 0 && (
         <View style={{ flex: 1, justifyContent: 'center', gap: 18 }}>
           <Text style={o.demo}>DEMO · erfundene Beispieldaten</Text>
-          <Sign glyph="℞" />
+          <Sign icon="rezept" />
           <Big>Nachbestellen in 20 Sekunden.</Big>
           <T style={o.lead}>Du brauchst den Aktivierungscode aus der Praxis. Demo-Code: DEMO-LUCA, Jahrgang 1991.</T>
           <Cta label="Los geht's" onPress={() => setStep(1)} />
@@ -162,6 +163,7 @@ export function Unlock({ device, onDone, onReset }: { device: Device; onDone: (t
 const o = StyleSheet.create({
   wrap: { flex: 1, paddingHorizontal: 32, paddingTop: 14, paddingBottom: 24, gap: 18 },
   head: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  backBtn: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 12 },
   back: { color: C.wald, ...F.textMed, fontSize: S.s, paddingVertical: 6 },
   body: { gap: 22, flex: 1, paddingTop: 24 },
   demo: { color: C.sec, ...F.textMed, fontSize: 15, letterSpacing: 0.4, textAlign: 'center' },

@@ -7,7 +7,7 @@ Nachbestellung von ADHS-Medikamenten ohne Mail: **Patienten-App** (Expo, iOS/And
 
 Spezifikation: Konzept-Dokument und klickbarer Prototyp (Links im Projekt). **Klick-Anleitung mit Screenshots: [docs/DEMO.md](docs/DEMO.md).**
 
-Betrieb und Recht: [Runbook Betrieb](docs/BETRIEB.md) (Hosting CH, Überwachung, Backups), [Schlüssel](docs/SCHLUESSEL.md), [Zweckbestimmung/MepV](docs/recht/ZWECKBESTIMMUNG.md), [DSFA-Entwurf](docs/recht/DSFA.md), [Pentest-Auftrag](docs/recht/PENTEST-AUFTRAG.md).
+Betrieb und Recht: [Runbook Betrieb](docs/BETRIEB.md) (Hosting CH, Überwachung, Backups), [Schlüssel](docs/SCHLUESSEL.md), [Zweckbestimmung/MepV](docs/recht/ZWECKBESTIMMUNG.md), [DSFA-Entwurf](docs/recht/DSFA.md), [Pentest-Auftrag](docs/recht/PENTEST-AUFTRAG.md), [Sicherheits-Selbsttest](docs/sicherheit/SELBSTTEST.md), [Rechts-Checkliste](docs/recht/RECHTS-CHECKLISTE.md), [Löschkonzept](docs/recht/LOESCHKONZEPT.md), [Datenschutzerklärung App](docs/recht/DATENSCHUTZERKLAERUNG-APP.md).
 
 ## Vorschau mit Docker (ein Befehl)
 
@@ -99,7 +99,7 @@ Patienten-App: Code `DEMO-LUCA` + Jahrgang `1991` (Luca M.) oder `DEMO-ELENA` + 
 Bekannte Restrisiken (vor Pilot klären):
 
 - Rate-Limits und Login-Sperre arbeiten pro IP: hinter einem Proxy `TRUST_PROXY=<Proxy-IP>` setzen (das Log warnt, wenn es fehlt). Rate-Limits liegen im Speicher eines Prozesses; bei mehreren Instanzen einen gemeinsamen Speicher (Redis) verwenden.
-- Standorte von Personal lassen sich noch nicht im Cockpit ändern (nur per Datenbank/Seed).
+- Das nächtliche Löschen nach Fristen ist gebaut, aber aus (`RETENTION_PURGE`), bis die Praxis die Fristen bestätigt ([Löschkonzept](docs/recht/LOESCHKONZEPT.md)).
 - Admin kann App-Geräte abmelden, aber keine Codes ausgeben: Das ist die sichere Variante, verlangt aber, dass immer eine MPA erreichbar ist.
 
 ## Entscheidungen ohne Rückfrage (sichere Variante gewählt)
@@ -134,7 +134,7 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 | 2 | Vorrats-Engine | fertig: Einzeldosen und Pausentage, Schweizer Zeit inkl. Zeitumstellung, ehrliche Unsicherheit («etwa»), wöchentliche Mini-Frage mit Plus/Minus |
 | 3 | Autopilot | fertig: einmalige Wahl nach der Aktivierung (Standard an, 7–14 Tage, Standard 10), vorbereitete Bestellung mit letztem Check-in, «Passt, senden», «Etwas ändern», Einstellungen unter «Ich», Job alle 10 Min., 72 h Pause nach Zurückziehen/Ablehnung |
 | 4 | Erinnerungs-Leiter | fertig: Stufen −10/−7/−5/−2 an Ankern, Europe/Zurich, Ruhezeit 21–7, max. 1 pro Tag, Ende bei Bestellung, «Später» nur mit Ankern, Push ohne Inhalt (Expo; Demo: nur Protokoll), Status-Pushs, App lädt bei Push statt alle 8 s |
-| 5 | Cockpit Fokus-Strasse | fertig: Ampel Notfall > Auffälligkeit > Routine mit «Warum steht das oben?», Routine-Stapel mit Einzel-F pro Zeile, Tasten F/K/N/→/Z, ⌘K, Position gemerkt, Zeit pro Entscheidung gespeichert (mit Spur) |
+| 5 | Cockpit Fokus-Strasse | fertig: Ampel Notfall > Bitte ansehen > Routine mit «Warum steht das oben?», Routine-Stapel mit Einzel-F pro Zeile, Tasten F/K/N/→/Z, ⌘K, Position gemerkt, Zeit pro Entscheidung gespeichert (mit Spur) |
 | 6 | Warnstufen als Regeltabelle | fertig: Stopp/Achtung/Info, eine Regel pro Datei mit Version (`api/src/rules/`), Regelwerk-Version im Protokoll, Stopp nur mit verschlüsselter Begründung, Bericht «übergangene Warnungen» pro Monat (Ärztin, Leitung) |
 | 7 | Rezept-Strasse | fertig: Sammeldruck als PDF (Formularseiten mit Code-128-Strichcode, Begleitliste pro Apotheke, Druckrand einstellbar), Scan von Strichcode und Formularnummer setzt «versendet», «Droht Lücke» mit Anruf-Skript und Ergebnis |
 | 8 | App: Status, Notfall, Mikrotexte | fertig: Statusleiste mit Zeitstempeln und Prognose aus Median-Durchlaufzeiten (inkl. Verzögerungshinweis), Notfall-Knopf unter 4 Tagen, «Tage gut versorgt» ohne Rückfall auf 0, Mikrotexte gemäss Konzept, Ausgang ohne Verbindung, Entwurf 48 h; Rate-Limit nur für die API |
@@ -148,7 +148,7 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 |---|---|---|
 | 1 Bestellkern | 100 % | – |
 | 2 Vorrats-Engine | 100 % | – |
-| 3 Autopilot | 95 % | Erinnerung an jeden Monatsbezug bei 3-Monats-Rezepten |
+| 3 Autopilot | 100 % | – (Monatsbezug bei 3-Monats-Rezepten seit 24.12.2026) |
 | 4 Erinnerungs-Leiter | 90 % | echter Push-Versand braucht ein EAS-Projekt und `PUSH_PROVIDER=expo`; Stufe 4 (Vertrauensperson) ist Horizont 2 |
 | 5 Fokus-Strasse | 100 % | – |
 | 6 Warnstufen | 100 % | – |
@@ -158,11 +158,19 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 | 10 Barrierefreiheit | 85 % | Prüfung mit echten Screenreadern und mit Betroffenen (G14) |
 | 11 Einnahme-Erinnerung (Zusatz) | 100 % | – |
 
-**Umsetzungsauftrag inkl. Zusatz: rund 95 %.** Tests: 167 API-Tests und 21 Playwright-Tests grün (inkl. WCAG-2.2-AA-Prüfung), Screenshots in `docs/DEMO.md` auf frischer Demo erzeugt.
+**Umsetzungsauftrag inkl. Zusatz: rund 95 %.** Tests (Stand 24.12.2026): 230 API-Tests und 26 Playwright-Tests grün (inkl. WCAG-2.2-AA-Prüfung), Screenshots in `docs/DEMO.md` auf frischer Demo erzeugt.
 
 **Pilot-Reife: geschätzt 70 %** (vorher 60 %). Laut Konzept nur nach Rückfrage und deshalb nicht angefangen: Passkeys, Trennung Identitäts-/Gesundheitsdatenbank, Schlüsselrotation, Apotheken-Rückmeldelink per HIN, KIS über FHIR. Dazu kommen Hosting in der Schweiz, externer Pentest und DSFA.
 
 Reihenfolge zum Mergen: #1 → #2 → … → #11 (gestapelt, jeder PR baut auf dem vorherigen auf).
+
+## Ausbau 24.12.2026
+
+- **3-Monats-Rezept, Monat für Monat**: Beim ersten Abholen fragt die App, wie viel es gab. Sind noch Monate offen, erinnert sie ans Abholen statt neu zu bestellen; der Autopilot wartet so lange. Vorher zählte sie sofort 3 Monate dazu, auch wenn die Apotheke nur einen abgab. Offene Bezüge gelten 92 Tage ab Freigabe (`REFILL_VALID_DAYS`).
+- **App**: Hauptknopf ohne Scrollen sichtbar, Einnahme als eine Zeile, «Ich» als Übersicht mit einer Sache pro Seite, eigene Symbole statt Schriftzeichen, Verlauf der letzten 4 Wochen, Reise-Bescheinigung in drei Fragen, Apotheke selbst wechseln, Bestellung zurückziehen, Termin absagen, klare Meldung ohne Verbindung.
+- **Cockpit**: Austritt eintragen und zurücknehmen (MPA), Standorte von Konten ändern (Admin), Patientensuche in der Verwaltung, alle Protokoll-Einträge in Worten.
+- **Löschen nach Fristen** als nächtlicher Job, standardmässig aus.
+- **Web-Demo ohne Server** (`EXPO_PUBLIC_DEMO=1`): alle neuen Funktionen, dazu «7 Tage vorspulen».
 
 ## Zusammenfassung Nachtarbeit (29./30.11.2026)
 

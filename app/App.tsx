@@ -49,7 +49,7 @@ export default function App() {
         {state.kind === 'locked' && <Unlock device={state.device} onDone={unlocked} onReset={async () => { await forgetDevice(); setState({ kind: 'activate' }); }} />}
         {state.kind === 'ready' && <Main onLogout={logout} toast={showToast} />}
       </View>
-      {toast && <View style={st.toast} accessibilityLiveRegion="polite"><Text style={st.toastText}>{toast}</Text></View>}
+      {toast && <View pointerEvents="none" style={st.toast} accessibilityLiveRegion="polite"><Text style={st.toastText}>{toast}</Text></View>}
     </View>
   );
 }
@@ -57,6 +57,7 @@ export default function App() {
 const st = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.paper, paddingTop: Platform.OS === 'web' ? 0 : 50 },
   phone: { flex: 1, width: '100%', maxWidth: 520, alignSelf: 'center' },
-  toast: { position: 'absolute', left: 16, right: 16, bottom: 90, alignItems: 'center' },
+  // Web: die Seite scrollt, darum am Bildschirm statt am Inhalt verankern.
+  toast: { position: (Platform.OS === 'web' ? 'fixed' : 'absolute') as 'absolute', left: 16, right: 16, bottom: 90, alignItems: 'center' },
   toastText: { backgroundColor: C.ink, color: C.paper, ...F.textMed, fontSize: 17, paddingVertical: 14, paddingHorizontal: 18, borderRadius: 20, overflow: 'hidden', maxWidth: 440, textAlign: 'center' },
 });

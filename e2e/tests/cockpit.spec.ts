@@ -106,6 +106,36 @@ test.describe('Praxis-Cockpit', () => {
     await expect(page.getByRole('button', { name: 'Patient anlegen' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Neuer Code' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Praxis-Konten' })).toBeVisible();
+    // Standorte ändern: Dialog zeigt die heutigen Standorte, Speichern wirkt sofort. Danach wie vorher.
+    const row = page.locator('tr', { hasText: 'weber@demo.example' });
+    const before = (await row.locator('td').nth(1).textContent())!;
+    for (let i = 0; i < 2; i++) {
+      await row.getByRole('button', { name: /^Standorte von/ }).click();
+      const dlg = page.getByRole('dialog', { name: 'Standorte ändern' });
+      await dlg.getByRole('checkbox').first().click();
+      await dlg.getByRole('button', { name: 'Speichern' }).click();
+      await expect(dlg).toHaveCount(0);
+      if (i === 0) await expect(row.locator('td').nth(1)).not.toHaveText(before);
+    }
+    await expect(row.locator('td').nth(1)).toHaveText(before);
+    await expect(page.getByRole('button', { name: /^Austritt von/ })).toHaveCount(0);
+  });
+
+  test('MPA: Austritt eintragen und zurücknehmen', async ({ page, baseURL }) => {
+    const p = await freshPatient(baseURL!, { tablets: 5 });
+    await staffLogin(page, /Brunner/);
+    await page.getByRole('navigation', { name: 'Cockpit-Bereiche' }).getByRole('button', { name: 'Verwaltung' }).click();
+    const row = page.locator('tr', { hasText: p.name });
+    await row.getByRole('button', { name: /^Austritt von/ }).click();
+    const dlg = page.getByRole('dialog', { name: 'Austritt eintragen' });
+    await dlg.getByRole('button', { name: 'Abbrechen' }).click();
+    await expect(row).not.toContainText('ausgetreten');
+    await row.getByRole('button', { name: /^Austritt von/ }).click();
+    await dlg.getByRole('button', { name: 'Austritt eintragen' }).click();
+    await expect(row).toContainText('ausgetreten');
+    await expect(row.getByRole('button', { name: 'Neuer Code' })).toHaveCount(0);
+    await row.getByRole('button', { name: 'Austritt zurücknehmen' }).click();
+    await expect(row).not.toContainText('ausgetreten');
   });
 });
 

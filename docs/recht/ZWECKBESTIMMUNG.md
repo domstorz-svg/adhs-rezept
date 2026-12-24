@@ -25,14 +25,14 @@ Dieser Wortlaut gehört in: App-Store-Beschreibung, Website, Nutzungsbedingungen
 | Vorrats-Rechnung, Prognose «reicht bis» | Zählt Tabletten nach verordnetem Plan | Bestandsverwaltung eines Arzneimittels, keine Aussage über den Körper, **kein MP** | Nur Menge und Datum, nie «Dosis anpassen» |
 | Erinnerungs-Leiter, Autopilot | Erinnert ans Bestellen, bereitet Bestellung vor | Logistik, **kein MP** | Autopilot sendet nichts ohne Bestätigung der Person, Ärztin entscheidet |
 | Einnahme-Erinnerung | Erinnert zur gewählten Uhrzeit | Nach MDCG 2019-11 (Beispiele) keine MP-Funktion, solange keine Dosis berechnet wird | Keine Dosisberechnung, kein «doppelt nehmen» |
-| Warnstufen (Stopp/Achtung/Info) | Prüft Fristen und Regeln (Kontrolle > 12 Monate, frühe Bestellung, zweite offene Bestellung, 3-Monats-Begründung) | Verwaltungs- und Sorgfaltsregeln der Praxis (BtM-Kontrolle, Missbrauchsschutz), **kein MP** | Regeln bleiben formal (Fristen, Zählungen), nie medizinische Bewertung |
+| Warnstufen (Stopp/Achtung/Info) | Prüft Fristen und Regeln (Kontrolle > 12 Monate, frühe Bestellung, zweite offene Bestellung, noch nicht bezogene Monate, 3-Monats-Begründung) | Verwaltungs- und Sorgfaltsregeln der Praxis (BtM-Kontrolle, Missbrauchsschutz), **kein MP** | Regeln bleiben formal (Fristen, Zählungen), nie medizinische Bewertung |
 | «Check-in mit Auffälligkeit», Ampel im Cockpit | Hebt hervor, wenn die Person selbst «schlecht»/«Nebenwirkungen» angibt, und sortiert nach oben | **Grenzbereich**. Anzeige von Patientenangaben ist kein MP; eine automatische medizinische Priorisierung könnte als Entscheidungsunterstützung gelten | Wortlaut «organisatorische Dringlichkeit», keine Scores, Antworten unverändert anzeigen, Entscheid bleibt bei der Ärztin. Siehe Abschnitt 4 |
 | Leitungs-Kennzahlen (PDC, Durchlaufzeit) | Statistik über die Praxis | Qualitätsmanagement, **kein MP** | Nicht auf Einzelpersonen für Therapieentscheide anwenden |
 | Notfall-Knopf | Markiert Bestellung als dringend | Kommunikation, **kein MP** | Kein Versprechen medizinischer Hilfe; Hinweis auf 144/Notfall bleibt sichtbar |
 
 ## 4. Empfehlungen an die Entwicklung
 
-1. Im Cockpit die Spur «Auffälligkeit» als **«Bitte ansehen (Angabe der Person)»** bezeichnen und im Tooltip sagen, dass nur die Antworten der Person angezeigt werden. Keine Gewichtung zwischen Symptomen.
+1. ✅ *Umgesetzt (Dezember 2026):* Im Cockpit heisst die Spur jetzt **«Bitte ansehen»**, der Tooltip sagt, dass nur die Antworten der Person angezeigt werden. Keine Gewichtung zwischen Symptomen. Regeltitel: «Bitte ansehen: Angabe der Person im Check-in».
 2. Neue Regeln in `api/src/rules/` nur mit formalen Kriterien (Fristen, Zählungen, Status). Jede neue Regel kurz gegen diese Tabelle prüfen; die Regel-Version steht im Protokoll.
 3. Keine Funktion bauen, die aus Check-in-Antworten oder Einnahmen eine Empfehlung ableitet (z. B. «Dosis erhöhen», «Arzt kontaktieren wegen Nebenwirkung X»). Das wäre MP Klasse IIa oder höher (MDR Regel 11).
 4. Texte der App (Mikrotexte) gegen die Zweckbestimmung lesen lassen.
