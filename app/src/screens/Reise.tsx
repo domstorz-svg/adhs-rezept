@@ -2,9 +2,9 @@
 // Regeln gemäss Swissmedic, «Reisen mit betäubungsmittelhaltigen Arzneimitteln» (Schengen: ärztliche Bescheinigung, von der Abgabestelle
 // beglaubigt, höchstens 30 Tage Bedarf; andere Länder: Auskunft bei der Vertretung des Ziellandes).
 import { useEffect, useState } from 'react';
-import { Linking, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { api, ApiError, type Home } from '../api';
-import { Card, Check, Cta, Dots, Field, T, Tile } from '../ui';
+import { Card, Check, Cta, Dots, Field, OutLink, T, Tile } from '../ui';
 import { Back, scrollTop } from './shared';
 import { m } from './styles';
 
@@ -80,7 +80,7 @@ export function Reise({ home, onBack, toast }: { home: Home; onBack: () => void;
           {long && <View style={m.alert}><T style={m.alertText}>Länger als 30 Tage: Sprich mit der Praxis, wie du unterwegs versorgt bist.</T></View>}
           {home.supplyDays < wann[1] + Math.min(30, dauer[1]) && <View style={m.alert}><T style={m.alertText}>Dein Vorrat reicht jetzt für {home.supplyDays} Tage. Denk vor der Reise ans Nachbestellen.</T></View>}
           <Cta a="see" label={busy ? 'Wird gesendet …' : 'Bescheinigung anfragen'} hint="Nachricht an die Praxis" onPress={send} disabled={busy} />
-          <Cta quiet a="see" label="Regeln bei Swissmedic" onPress={() => { void Linking.openURL(SWISSMEDIC); }} />
+          <OutLink a="see" label="Regeln bei Swissmedic" url={SWISSMEDIC} />
         </>
       )}
     </View>

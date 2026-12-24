@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, Platform, Pressable, StyleSheet, Text, TextInput, TextInputProps, TextStyle, View, ViewStyle } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Linking, Platform, Pressable, StyleSheet, Text, TextInput, TextInputProps, TextStyle, View, ViewStyle } from 'react-native';
 import { AREAS, C, F, S, tint, WEICH, type Area } from './theme';
 import { Icon, type IconName } from './Icon';
 import { fmtStamp, fmtWhen, type Timeline } from './api';
@@ -112,6 +112,17 @@ export function Link({ label, onPress, a = 'wald', disabled }: { label: string; 
   return (
     <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({ pressed }) => [s.link, pressed && { backgroundColor: tint(AREAS[a].bf, 9) }]}>
       <Text style={[s.linkText, { color: AREAS[a].bft }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** Link nach draussen. Im Web ein echter Link (neuer Tab, auch eingebettet), auf dem Telefon der Browser. */
+export function OutLink({ label, url, a = 'wald' }: { label: string; url: string; a?: Area }) {
+  const web = Platform.OS === 'web' ? ({ href: url, hrefAttrs: { target: 'blank', rel: 'noopener noreferrer' } } as object) : { onPress: () => { void Linking.openURL(url); } };
+  return (
+    <Pressable accessibilityRole="link" {...web} style={[s.link, { flexDirection: 'row', alignItems: 'center', gap: 6 }]}>
+      <Text style={[s.linkText, { color: AREAS[a].bft }]}>{label}</Text>
+      <Icon name="winkel" color={AREAS[a].bft} size={18} width={2.2} />
     </Pressable>
   );
 }

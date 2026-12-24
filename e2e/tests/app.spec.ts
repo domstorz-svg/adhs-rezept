@@ -105,7 +105,7 @@ test.describe('Patienten-App (Web-Vorschau)', () => {
     await openPage(page, 'Vorrat nachzählen');
     await expect(page.getByText(/Die App rechnet mit 20 Tabletten\./)).toBeVisible();
     for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Eine Tablette weniger' }).click();
-    await expect(page.getByLabel('17 Tabletten')).toBeVisible();
+    await expect(page.getByLabel('17 Tabletten', { exact: true })).toBeVisible();
     await page.getByText('Speichern', { exact: true }).click();
     await page.getByRole('tab', { name: /Heute/ }).click();
     await expect(page.getByText(/17 Tabletten/)).toBeVisible();

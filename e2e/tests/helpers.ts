@@ -121,11 +121,11 @@ export async function openPage(page: Page, title: string) {
 /** Praxis-Seite über die API: freigeben, drucken, unterschreiben, versenden, in der Apotheke eingetroffen. */
 export async function orderReady(baseURL: string, patient: string, months: 1 | 3) {
   const doc = await staffApi(baseURL, 'keller@demo.example');
-  const list = await (await doc.get('/api/staff/orders')).json();
+  const list = await (await doc.get('/api/staff/orders/open')).json();
   const o = list.find((x: any) => JSON.stringify(x).includes(patient));
   expect(o, `Bestellung von ${patient}`).toBeTruthy();
   const ok = async (r: { status(): number; text(): Promise<string> }) => expect(r.status(), await r.text()).toBe(200);
-  await ok(await doc.post(`/api/staff/orders/${o.id}/approve`, { data: { months, justified: true } }));
+  await ok(await doc.post(`/api/staff/orders/${o.id}/approve`, { data: { months, justified: true, override: { reason: 'E2E-Test, Vorrat geprüft' } } }));
   await doc.dispose();
   const mpa = await mpaSession(baseURL);
   await ok(await mpa.post(`/api/staff/orders/${o.id}/printed`));

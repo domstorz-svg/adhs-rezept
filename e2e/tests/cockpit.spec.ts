@@ -126,7 +126,6 @@ test.describe('Praxis-Cockpit', () => {
     await staffLogin(page, /Brunner/);
     await page.getByRole('navigation', { name: 'Cockpit-Bereiche' }).getByRole('button', { name: 'Verwaltung' }).click();
     const row = page.locator('tr', { hasText: p.name });
-    await page.getByLabel('Patient suchen').fill(p.ref);
     await row.getByRole('button', { name: /^Austritt von/ }).click();
     const dlg = page.getByRole('dialog', { name: 'Austritt eintragen' });
     await dlg.getByRole('button', { name: 'Abbrechen' }).click();
