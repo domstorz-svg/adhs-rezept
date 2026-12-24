@@ -7,7 +7,7 @@ Nachbestellung von ADHS-Medikamenten ohne Mail: **Patienten-App** (Expo, iOS/And
 
 Spezifikation: Konzept-Dokument und klickbarer Prototyp (Links im Projekt). **Klick-Anleitung mit Screenshots: [docs/DEMO.md](docs/DEMO.md).**
 
-Betrieb und Recht: [Runbook Betrieb](docs/BETRIEB.md) (Hosting CH, Überwachung, Backups), [Schlüssel](docs/SCHLUESSEL.md), [Zweckbestimmung/MepV](docs/recht/ZWECKBESTIMMUNG.md), [DSFA-Entwurf](docs/recht/DSFA.md), [Pentest-Auftrag](docs/recht/PENTEST-AUFTRAG.md).
+Betrieb und Recht: [Runbook Betrieb](docs/BETRIEB.md) (Hosting CH, Überwachung, Backups), [Schlüssel](docs/SCHLUESSEL.md), [Zweckbestimmung/MepV](docs/recht/ZWECKBESTIMMUNG.md), [DSFA-Entwurf](docs/recht/DSFA.md), [Pentest-Auftrag](docs/recht/PENTEST-AUFTRAG.md), [Sicherheits-Selbsttest](docs/sicherheit/SELBSTTEST.md), [Rechts-Checkliste](docs/recht/RECHTS-CHECKLISTE.md), [Löschkonzept](docs/recht/LOESCHKONZEPT.md), [Datenschutzerklärung App](docs/recht/DATENSCHUTZERKLAERUNG-APP.md).
 
 ## Vorschau mit Docker (ein Befehl)
 
@@ -134,7 +134,7 @@ Spezifikation: Konzept «Nie wieder leer», Kapitel 10 «Umsetzungsauftrag». Je
 | 2 | Vorrats-Engine | fertig: Einzeldosen und Pausentage, Schweizer Zeit inkl. Zeitumstellung, ehrliche Unsicherheit («etwa»), wöchentliche Mini-Frage mit Plus/Minus |
 | 3 | Autopilot | fertig: einmalige Wahl nach der Aktivierung (Standard an, 7–14 Tage, Standard 10), vorbereitete Bestellung mit letztem Check-in, «Passt, senden», «Etwas ändern», Einstellungen unter «Ich», Job alle 10 Min., 72 h Pause nach Zurückziehen/Ablehnung |
 | 4 | Erinnerungs-Leiter | fertig: Stufen −10/−7/−5/−2 an Ankern, Europe/Zurich, Ruhezeit 21–7, max. 1 pro Tag, Ende bei Bestellung, «Später» nur mit Ankern, Push ohne Inhalt (Expo; Demo: nur Protokoll), Status-Pushs, App lädt bei Push statt alle 8 s |
-| 5 | Cockpit Fokus-Strasse | fertig: Ampel Notfall > Auffälligkeit > Routine mit «Warum steht das oben?», Routine-Stapel mit Einzel-F pro Zeile, Tasten F/K/N/→/Z, ⌘K, Position gemerkt, Zeit pro Entscheidung gespeichert (mit Spur) |
+| 5 | Cockpit Fokus-Strasse | fertig: Ampel Notfall > Bitte ansehen > Routine mit «Warum steht das oben?», Routine-Stapel mit Einzel-F pro Zeile, Tasten F/K/N/→/Z, ⌘K, Position gemerkt, Zeit pro Entscheidung gespeichert (mit Spur) |
 | 6 | Warnstufen als Regeltabelle | fertig: Stopp/Achtung/Info, eine Regel pro Datei mit Version (`api/src/rules/`), Regelwerk-Version im Protokoll, Stopp nur mit verschlüsselter Begründung, Bericht «übergangene Warnungen» pro Monat (Ärztin, Leitung) |
 | 7 | Rezept-Strasse | fertig: Sammeldruck als PDF (Formularseiten mit Code-128-Strichcode, Begleitliste pro Apotheke, Druckrand einstellbar), Scan von Strichcode und Formularnummer setzt «versendet», «Droht Lücke» mit Anruf-Skript und Ergebnis |
 | 8 | App: Status, Notfall, Mikrotexte | fertig: Statusleiste mit Zeitstempeln und Prognose aus Median-Durchlaufzeiten (inkl. Verzögerungshinweis), Notfall-Knopf unter 4 Tagen, «Tage gut versorgt» ohne Rückfall auf 0, Mikrotexte gemäss Konzept, Ausgang ohne Verbindung, Entwurf 48 h; Rate-Limit nur für die API |
